@@ -84,6 +84,7 @@ OUTPUT  (MS_report/ inside the data folder)
                           range, Xcalibur style: expected ions labelled in red, other
                           major peaks in green (picture)
                         E TIC, Xcalibur style, retention times on the peaks, blank in grey;
+                          the dashed line is the time of the spectrum in D.
                           Above it the MS purity estimate
                       Charts are pictures (300 dpi), so they look the same everywhere. For
                       PowerPoint charts you can edit (Edit Data, move a label) run with
@@ -98,7 +99,12 @@ OUTPUT  (MS_report/ inside the data folder)
   data/<id>_main_peaks.csv  the biggest LC peaks: neutral mass, difference from the
                       expected mass, and possible explanations (protecting groups, adducts,
                       side reactions from the Novabiochem delta-mass sheet, a missing or extra
-                      residue, two of these together, a dimer, or another peptide of the run)
+                      residue, two of these together, a dimer, another peptide of the run,
+                      a stretch of the sequence, or one residue away from another peak)
+  data/<id>_small_ions.csv  singly charged ions the sequence does not explain: name from
+                      the known-ion list, blank, other samples, formula candidates.
+                      To change the list: copy MS_report/known_ions_used.csv next to
+                      samples.csv as known_ions.csv and edit it
   data/<id>.mol       structure for ChemDraw (open, then Clean Up Structure)
   data/<id>.svg       structure as vector art (PowerPoint: Insert > Pictures, then Convert to Shape)
   cache/              converted MS data; delete it to force re-reading the .raw files
@@ -182,7 +188,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "1.5.1"
+VERSION = "1.6.1"
 REPO = "Caroldorium/MS-report"       # where new versions and the issue tracker live
 
 
@@ -1606,6 +1612,43 @@ def main_components(run, n=5, min_rel=0.05, min_mass=400.0):
     return comps
 
 
+def fragment_masses(pep, blocks):
+    """(name, mass) of every continuous stretch of the sequence that lacks three or more residues
+    (one or two missing residues are already searched as deletions): a chain that stopped growing,
+    or a piece left by hydrolysis. Ends are a free amine and a free acid unless the stretch keeps an
+    end of the peptide. A stretch that ends at the C-terminus (synthesis starts there) is also given
+    with an acetyl cap. Side chains as in the sample (protected before TFA); bridges inside the
+    stretch stay closed."""
+    n = len(pep.units)
+    busy = {pos for a, b, _ in pep.bridges for pos in (a, b)}
+    cum = [0.0]
+    for pos, u in enumerate(pep.units):
+        block = blocks[u.code]
+        m = block.mass
+        if u.tag:
+            m += blocks[u.tag].mass
+        elif pep.protection and block.protected_as and pos not in busy:
+            m += blocks[block.protected_as].mass
+        cum.append(cum[-1] + m)
+    linear = pep.topology == "linear"
+    h, oh = MONO["H"], MONO["O"] + MONO["H"]
+    n_end = blocks[pep.n_cap].mass if linear else h
+    c_end = blocks[pep.c_cap].mass if linear else oh
+    acetyl = formula_mass(parse_formula("C2H2O"))
+    for i in range(n):
+        for j in range(i + 1, n):
+            if n - (j - i + 1) < 3:
+                continue
+            m = cum[j + 1] - cum[i] + (n_end if i == 0 else h) + (c_end if j == n - 1 else oh)
+            for a, b, kind in pep.bridges:
+                if i <= a and b <= j:
+                    m -= formula_mass(parse_formula(BRIDGE_LOSS[kind]))
+            name = f"residues {i + 1}-{j + 1} only"
+            yield name, m
+            if i > 0 and j == n - 1:
+                yield name + ", acetyl-capped", m + acetyl
+
+
 def explain_mass(M, pep, blocks, others, tol_ppm=10.0, max_out=None):
     """Possible explanations of a measured neutral mass M for this peptide (fewest steps first)."""
     tol = max(M * tol_ppm * 1e-6, 0.003)
@@ -1653,6 +1696,9 @@ def explain_mass(M, pep, blocks, others, tol_ppm=10.0, max_out=None):
     for oid, oname, omass in others:
         if abs(M - omass) <= tol:
             out.append((0, abs(M - omass), f"= peptide {oid} {oname}"))
+    for fname, fmass in fragment_masses(pep, blocks):
+        if abs(M - fmass) <= tol:
+            out.append((3, abs(M - fmass), fname))
     out.sort(key=lambda t: (t[0], t[1]))
     return [t[2] for t in out[:max_out]]
 
@@ -2115,6 +2161,60 @@ def explained_otherwise(smz, sint, j, ion, sp, main, pattern, ppm):
     return envelope is not None and (envelope[1] != ion.z or abs(envelope[2] - smz[j]) > 0.02)
 
 
+SOURCE_LOSSES = ("H2O", "NH3", "CO2", "H4O2")     # neutrals a molecule loses in the ion source
+
+
+def group_coeluting(res, pep, blocks):
+    """Mark the found species that are another found species seen a second way: sx["with"] names
+    the species it belongs to and sx["with_kind"] says how (adduct, dimer ion, in-source loss or fragment).
+    Two species belong together when their ion traces rise and fall together (r >= 0.9, apex of one
+    inside the peak of the other) and their masses differ by an adduct, a factor of two, or a
+    neutral the source removes (water, ammonia, CO2, a protecting group), or by one residue plus
+    water (a chain that loses its last residue as the free amino acid: a b-type fragment). Anything
+    else that co-elutes stays a species of its own: a deletion peptide under the product peak is an
+    impurity."""
+    losses = [formula_mass(parse_formula(f)) for f in SOURCE_LOSSES]
+    losses += [b.mass for b in blocks.values() if b.kind == "shift" and b.group == "protecting_groups"]
+    water = formula_mass(parse_formula("H2O"))
+    fragments = {blocks[u.code].mass + (blocks[u.tag].mass if u.tag else 0.0) + water for u in pep.units}
+    main = res["species"][0]
+
+    def kind_of(sx, head):
+        a, b = sx["sp"], head["sp"]
+        if a.carrier and not b.carrier and abs(a.mass - b.mass) < 0.001:
+            return "adduct"
+        if not a.carrier and not b.carrier:
+            if abs(a.mass - 2 * b.mass) < 0.001:
+                return "dimer ion"
+            if any(abs(b.mass - a.mass - x) < 0.001 for x in losses):
+                return "in-source loss"
+            if any(abs(b.mass - a.mass - x) < 0.001 for x in fragments):
+                return "in-source fragment"
+        return ""
+
+    def together(sx, head):
+        (a1, b1, k1), (a2, b2, _) = sx["window"], head["window"]
+        if not a2 <= k1 <= b2:
+            return False
+        lo, hi = max(0, min(a1, a2) - 3), max(b1, b2) + 4
+        u, v = smooth(sx["xic"], 5)[lo:hi], smooth(head["xic"], 5)[lo:hi]
+        return bool(u.std() > 0 and v.std() > 0 and np.corrcoef(u, v)[0, 1] >= 0.9)
+
+    heads = [main] if main["window"] else []
+    for sx in sorted(res["ranked"], key=lambda t: -t["sp"].mass):       # a parent before what it loses
+        sx["with"] = sx["with_kind"] = ""
+        for head in heads:
+            kind = kind_of(sx, head)
+            if kind and together(sx, head):
+                sx["with"] = "product" if head is main else head["sp"].name
+                sx["with_kind"] = kind
+                break
+        else:
+            heads.append(sx)
+    for sx in res["species"][1:]:
+        sx["xic"] = None         # only needed above; the product's trace is kept
+
+
 def same_mass_peaks(run, main, ppm, min_scans=8, min_share=1.0):
     """Other retention times where the expected ions also elute: [(apex scan, % of the product peak's
     ion-trace area, observed m/z, ion)]. Same mass at another time = an isomer (an epimer from the
@@ -2197,7 +2297,9 @@ def analyse(r, pep, blocks, run, ppm, max_z, min_rel=1.0, min_scans=8):
                 charges = {i.z for i in sp.ions if i.label in hits}
                 best_rel = max(h[1] for h in hits.values()) / sint.max()
                 status = "yes" if len(charges) >= 2 or best_rel >= 0.05 else "weak"
-        res["species"].append(dict(sp=sp, xic=y.copy() if is_main else None, window=w if hits else None, hits=hits, status=status))
+        res["species"].append(dict(sp=sp, xic=y.copy() if is_main or hits else None, window=w if hits else None,
+                                   hits=hits, status=status, n_z=len(charges) if hits else 0,
+                                   rel=float(best_rel) if hits else 0.0))
     main = res["species"][0]
     res["status"] = main["status"]
     res["isomers"] = same_mass_peaks(run, main, ppm, min_scans) if main["status"] == "yes" else []
@@ -2213,6 +2315,7 @@ def analyse(r, pep, blocks, run, ppm, max_z, min_rel=1.0, min_scans=8):
         sx["cyclic_model"] = pep.topology == "head-to-tail" and any(
             name.startswith(("minus ", "extra ", "retained ", "fully deprotected", "lost "))
             for name in sx["sp"].name.split(" / "))
+    group_coeluting(res, pep, blocks)
 
     res["ring_mass_result"] = ""
     if pep.topology == "head-to-tail":
@@ -2632,6 +2735,7 @@ SPEC_MARGINS = (0.62, 0.08, 0.2, 0.48)
 ZOOM_MARGINS = (0.62, 0.08, 0.2, 0.48)   # left, top, right, bottom of the plot inside its chart (in)
 TIC_MARGINS = (0.62, 0.08, 0.2, 0.48)
 SPEC_YMAX, TIC_YMAX = 132, 118          # headroom above 100 % so peak labels stay inside the plot box
+SPEC_LINE = "0070C0"                    # dashed line in the TIC at the time of the spectrum in panel D
 Y_FMT = '[<=100]0;""'                   # tick labels only up to 100, as in Xcalibur
 LABEL_PT = 8
 ARIAL_EM = {**{d: 0.556 for d in "0123456789"}, ".": 0.278, " ": 0.278, "+": 0.584, "-": 0.333,
@@ -2832,11 +2936,26 @@ class PicChart:
             ax.tick_params(which="minor", direction="out", length=2, width=0.5, color=grey)
             ax.set_xlabel(o["xtitle"], fontsize=9, labelpad=2)
             ax.set_ylabel(o["ytitle"], fontsize=9, labelpad=3)
+            (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+            per_x, per_y = (w - ml - mr) / (x1 - x0), (h - mt - mb) / (y1 - y0)      # inches per axis unit
+            gaps = []                                       # y ranges where a label stands on the dashed line
             for sr in self.series:
                 for idx, text, color, lift in sr.labels:    # bottom of the label 0.04 in above its point
                     ax.annotate(text, (sr.xs[idx], sr.ys[idx]), xytext=(0, (0.04 + lift) * 72),
                                 textcoords="offset points", ha="center", va="bottom", fontsize=o["label_pt"],
                                 color="#" + color, linespacing=1.0, annotation_clip=False)
+                    lines = text.split("\n")
+                    half = max(text_width(t, o["label_pt"]) for t in lines) / 2 + 0.03
+                    if o["vline"] and abs(sr.xs[idx] - o["vline"][0]) * per_x < half:
+                        low = sr.ys[idx] + (0.02 + lift) / per_y
+                        gaps.append((low, low + (0.05 + len(lines) * o["label_pt"] * 1.15 / 72) / per_y))
+            if o["vline"]:      # behind the traces, and broken where a label stands on it
+                vx, vcol = o["vline"]
+                low = y0
+                for g0, g1 in sorted(gaps) + [(y1, y1)]:
+                    if g0 > low:
+                        ax.plot([vx, vx], [low, min(g0, y1)], color="#" + vcol, lw=1.0, ls=(0, (4, 3)), zorder=1.5)
+                    low = max(low, g1)
             fig.savefig(path, dpi=dpi, facecolor="white")
             plt.close(fig)
 
@@ -2888,9 +3007,9 @@ class Deck:
         return tb
 
     def xy_chart(self, slide, x, y, w, h, series, xtitle, ytitle, xlim=None, ylim=(0, 100),
-                 x_major=None, x_fmt="0", plot_fill="E6E6E6", margins=None, y_fmt="0"):
+                 x_major=None, x_fmt="0", plot_fill="E6E6E6", margins=None, y_fmt="0", vline=None):
         """Xcalibur-style XY chart: grey plot area, black trace, 0-100 relative abundance.
-        series: (name, xs, ys, colour, line width pt)."""
+        series: (name, xs, ys, colour, line width pt). vline: (x, colour) of a dashed line over the full height."""
         from pptx.chart.data import XyChartData
         from pptx.enum.chart import XL_CHART_TYPE, XL_TICK_MARK, XL_MARKER_STYLE
         from pptx.oxml.ns import qn
@@ -2900,9 +3019,11 @@ class Deck:
         if self.pictures:
             ch = PicChart(slide, len(slide.shapes._spTree), (x, y, w, h), series,
                           dict(xtitle=xtitle, ytitle=ytitle, xlim=xlim, ylim=ylim, x_major=x_major, x_fmt=x_fmt,
-                               plot_fill=plot_fill, margins=margins, y_fmt=y_fmt, label_pt=LABEL_PT))
+                               plot_fill=plot_fill, margins=margins, y_fmt=y_fmt, label_pt=LABEL_PT, vline=vline))
             self._pending.append(ch)
             return ch
+        if vline:
+            series = list(series) + [("Spectrum time", [vline[0]] * 2, list(ylim), vline[1], 1.0)]
         cd = XyChartData()
         for name, xs, ys, *_ in series:
             sr = cd.add_series(name)
@@ -2919,6 +3040,9 @@ class Deck:
             sr.format.line.width = Pt(width)
             sr.format.line.color.rgb = RGBColor.from_string(color)
             sr.marker.style = XL_MARKER_STYLE.NONE      # an empty <c:marker/> means automatic markers
+        if vline:
+            from pptx.enum.dml import MSO_LINE
+            ch.plots[0].series[len(series) - 1].format.line.dash_style = MSO_LINE.DASH
         for ax, t, lim, major, fmt in ((ch.category_axis, xtitle, xlim, x_major, x_fmt),
                                        (ch.value_axis, ytitle, ylim, 10, y_fmt)):
             ax.has_major_gridlines = False
@@ -3106,7 +3230,7 @@ class Deck:
         from pptx.dml.color import RGBColor
         from pptx.enum.text import PP_ALIGN
         if not summary:
-            return
+            return 0
         with_hplc = any(x.get("purity_pct") for x in summary)
         with_ms = any("ms_purity_pct" in x for x in summary)
         header = ["ID", "Name", "Sequence", "M (mono)", "Found", "RT (min)", "Error (ppm)"] + \
@@ -3158,11 +3282,103 @@ class Deck:
                     set_cell(c, v, 9, bold, PP_ALIGN.LEFT if ci in (1, 2, len(header) - 1) else PP_ALIGN.CENTER,
                              colour.get(vals[4], "1F2933") if ri and ci == 4 else None)
                 tbl.rows[ri].height = Inches(row_h)
-        lst = self.prs.slides._sldIdLst            # the overview goes first
-        for n in range(len(chunks)):
-            el = lst[len(lst) - len(chunks) + n]
+        self.to_front(len(chunks), 0)            # the overview goes first
+        return len(chunks)
+
+    def to_front(self, n_slides, at):
+        """Move the last n_slides slides to position `at`."""
+        lst = self.prs.slides._sldIdLst
+        for n in range(n_slides):
+            el = lst[len(lst) - n_slides + n]
             lst.remove(el)
-            lst.insert(n, el)
+            lst.insert(at + n, el)
+
+    def grid(self, slide, x, y, widths, rows, row_h=0.26, size=9, left=(0,), colours=None):
+        """A plain table: rows[0] is the header; every cell on one line (cut with an ellipsis)."""
+        from pptx.util import Inches
+        from pptx.enum.text import PP_ALIGN
+        shape = slide.shapes.add_table(len(rows), len(widths), Inches(x), Inches(y), Inches(sum(widths)),
+                                       Inches(row_h * len(rows)))
+        shape._element.graphic.graphicData.tbl.tblPr.find(
+            "{http://schemas.openxmlformats.org/drawingml/2006/main}tableStyleId").text = \
+            "{5940675A-B579-460E-94D1-54222C63F5DA}"
+        tbl = shape.table
+        for ci, wd in enumerate(widths):
+            tbl.columns[ci].width = Inches(wd)
+        for ri, vals in enumerate(rows):
+            for ci, v in enumerate(vals):
+                c = tbl.cell(ri, ci)
+                c.margin_top = c.margin_bottom = Inches(0.02)
+                c.margin_left = c.margin_right = Inches(0.04)
+                v, bold = str(v), ri == 0
+                room = widths[ci] - 0.12
+                if text_width(v, size, bold) > room:
+                    while len(v) > 1 and text_width(v + "\u2026", size, bold) > room:
+                        v = v[:-1]
+                    v = v.rstrip(" ;,") + "\u2026"
+                set_cell(c, v, size, bold, PP_ALIGN.LEFT if ci in left else PP_ALIGN.CENTER,
+                         (colours or {}).get((ri, ci)))
+            tbl.rows[ri].height = Inches(row_h)
+
+    def add_batch(self, batch_rows, batch_ions, title, at):
+        """After the overview: which other compounds were found in which samples (one row per compound,
+        one column per sample), and the small ions that most samples share."""
+        names = Counter(n for _, _, found in batch_rows for n, (status, _) in found.items() if status == "yes")
+        order = [n for n, _ in sorted(names.items(), key=lambda t: (-t[1], t[0]))]
+        ions = {}
+        for sid, f in batch_ions:      # one line per m/z and retention time
+            key = next((k for k in ions if abs(k[0] - f["mz"]) <= f["mz"] * 1e-5 and abs(k[1] - f["rt"]) < 0.3),
+                       (f["mz"], f["rt"]))
+            entry = ions.setdefault(key, dict(n=0, of=0, name=f["short"] or f["ladder"], rel=0.0,
+                                              formula=f["adduct_of"] or (f["formulae"][0] if f["formulae"] else "")))
+            entry["n"], entry["of"] = max(entry["n"], f["others_n"] + 1), max(entry["of"], f["others_of"] + 1)
+            if f["adduct_of"]:        # the partner ion is not listed in every sample
+                entry["formula"] = f["adduct_of"]
+            entry["rel"] = max(entry["rel"], f["rel"])
+        ion_rows = sorted(ions.items(), key=lambda t: (-t[1]["n"], -t[1]["rel"]))[:12]
+        if len(batch_rows) < 2 or not (order or ion_rows):
+            return
+        per, max_deltas = 30, 22
+        chunks = [batch_rows[i:i + per] for i in range(0, len(batch_rows), per)]
+        for n, chunk in enumerate(chunks):
+            s = self.prs.slides.add_slide(self.prs.slide_layouts[6])
+            self.text(s, *L["title"], title + (f" ({n + 1}/{len(chunks)})" if len(chunks) > 1 else ""),
+                      size=24, bold=True, color="002A5C")
+            y = 1.15
+            if order:
+                self.text(s, 0.45, 0.66, 12.4, 0.3,
+                          "Other compounds found, by sample ID. \u25cf found, \u25cb weak, grey \u25cf = a wrong "
+                          "sequence matches as strongly. Other ions of the product (adducts, in-source) are left out."
+                          + (f" {len(order) - max_deltas} more in summary.csv." if len(order) > max_deltas else ""),
+                          size=11, color="1F2933", max_lines=1)
+                id_w = min(0.5, (12.7 - 3.6 - 0.6) / len(chunk))
+                widths = [3.6] + [id_w] * len(chunk) + [0.6]
+                rows, colours = [["Compound (mass change)"] + [sid for sid, _, _ in chunk] + ["n"]], {}
+                for ri, name in enumerate(order[:max_deltas], start=1):
+                    cells = []
+                    for ci, (_, _, found) in enumerate(chunk, start=1):
+                        status, control = found.get(name, ("", ""))
+                        cells.append({"yes": "\u25cf", "weak": "\u25cb"}.get(status, ""))
+                        if status == "yes" and control == "within":
+                            colours[(ri, ci)] = GREY
+                    rows.append([name] + cells + [str(names[name])])
+                self.grid(s, 0.3, y, widths, rows, colours=colours)
+                y += 0.26 * len(rows) + 0.35
+            if n == len(chunks) - 1 and ion_rows:
+                if y + 0.3 + 0.26 * (len(ion_rows) + 1) > 11.8:      # no room under the grid
+                    s = self.prs.slides.add_slide(self.prs.slide_layouts[6])
+                    self.text(s, *L["title"], title + ": shared ions", size=24, bold=True, color="002A5C")
+                    y, chunks = 1.15, chunks + [None]
+                self.text(s, 0.45, y, 12.4, 0.25,
+                          "Small ions that elute as a peak at the same time in most samples, and not in the blank: they do "
+                          "not come from one peptide (a reagent, for example). Names and formulae are mass matches only.",
+                          size=11, color="1F2933", max_lines=1)
+                rows = [["m/z", "RT (min)", "On the known-ion list", "Best formula if [M+H]+, or adduct", "Seen in"]]
+                for (mz, rt_), e in ion_rows:
+                    rows.append([f"{mz:.4f}", f"{rt_:.2f}", e["name"] or "no", "" if e["name"] else e["formula"],
+                                 f"{e['n']} of {e['of']} samples"])
+                self.grid(s, 0.3, y + 0.32, [1.2, 1.0, 3.0, 3.6, 1.8], rows, left=(2, 3))
+        self.to_front(len(chunks), at)
 
     def add_sample(self, r, pep, blocks, res, run, blank_run, data_dir, folder, ppm, blank_name=""):
         from pptx.util import Inches, Pt
@@ -3231,55 +3447,77 @@ class Deck:
         else:
             self.isotope_zoom(s, pep, res, run, data_dir, sid, ppm)
 
-        # C. table: entered observed m/z (samples.csv) first, otherwise the value found in the MS data
+        # C. table: the product's ions, then one row per other compound, strongest first. Observed is the
+        # value entered in samples.csv where there is one, otherwise the value found in the MS data.
         main = res["species"][0]
         entered, unassigned = assign_observed(parse_observed(r.get("observed_mz", "")),
                                               [sx["sp"] for sx in res["species"]])
-        rows = [("M", "", f"{pep.mass:.4f}", "", "", "")]
 
-        def ion_row(sx, ion, label_species):
+        def ion_row(sx, ion, label_species):        # the last item is the intensity, None when not found
             v = entered.get((sx["sp"].name, ion.label))
-            if v is None and ion.label in sx["hits"]:
-                v = sx["hits"][ion.label][0]
+            hit = sx["hits"].get(ion.label)
+            if v is None and hit:
+                v = hit[0]
             obs = f"{v:.4f}" if v is not None else ("n.d." if ion in sx["sp"].ions else "out of range")
             err = f"{(v - ion.mz) / ion.mz * 1e6:.1f}" if v is not None else ""
             rt_ = f"{run.rt[sx['window'][2]]:.2f}" if sx["window"] and v is not None else ""
-            return (ion.label, label_species, f"{ion.mz:.4f}", obs, err, rt_)
+            return [ion.label, label_species, f"{ion.mz:.4f}", obs, err, rt_, hit[1] if hit else None]
 
+        product = "cyclic" if pep.topology == "head-to-tail" else "expected"
+        rows = [["M", "", f"{pep.mass:.4f}", "", "", "", None]]
         top_z = max([i.z for i in main["sp"].ions if i.label in main["hits"]] + [3])
         for ion in main["sp"].all_ions:
             if (ion in main["sp"].ions and ion.z <= top_z) or ("main", ion.label) in entered:
                 rows.append(ion_row(main, ion, ""))
         for a_, share_, mz_, ion_ in res.get("isomers", []):
-            rows.append((ion_.label, f"same mass, {share_:.0f} % of product", f"{ion_.mz:.4f}", f"{mz_:.4f}",
-                         f"{(mz_ - ion_.mz) / ion_.mz * 1e6:.1f}", f"{run.rt[a_]:.2f}"))
-        n_main = len(rows) - len(res.get("isomers", []))
-        weak_rows = []
-        ranked = res["ranked"] + [sx for sx in res["species"][1:] if not sx["hits"] and entered]
-        for sx in ranked:
+            rows.append([ion_.label, f"same mass, {share_:.0f} % of product", f"{ion_.mz:.4f}", f"{mz_:.4f}",
+                         f"{(mz_ - ion_.mz) / ion_.mz * 1e6:.1f}", f"{run.rt[a_]:.2f}", None])
+        detail = [(rw, "", None) for rw in rows]          # every found ion, for the CSV
+        # other compounds: found with confidence and not another ion of something already listed.
+        # Matches a wrong sequence gives as strongly go last.
+        compounds = sorted((sx for sx in res["ranked"] if sx["status"] == "yes" and not sx.get("with")),
+                           key=lambda sx: (sx.get("control") == "within", -max(h[1] for h in sx["hits"].values())))
+        shown = compounds[:3]
+        on_slide = {id(sx) for sx in shown}
+        dagger = False
+        for sx in shown + [sx for sx in res["ranked"] if id(sx) not in on_slide] \
+                + [sx for sx in res["species"][1:] if not sx["hits"] and entered]:
+            name = sx["sp"].name
+            best = max(sx["hits"], key=lambda lbl: sx["hits"][lbl][1]) if sx["hits"] else None
             for ion in sx["sp"].all_ions:
-                if ion.label in sx["hits"] or (sx["sp"].name, ion.label) in entered:
-                    row = ion_row(sx, ion, sx["sp"].name)
-                    (rows if sx["status"] == "yes" or (sx["sp"].name, ion.label) in entered else weak_rows).append(row)
+                is_entered = (name, ion.label) in entered
+                if ion.label not in sx["hits"] and not is_entered:
+                    continue
+                row = ion_row(sx, ion, name)
+                detail.append((row, "yes" if sx["status"] == "yes" or is_entered else "weak", sx))
+                if is_entered or (id(sx) in on_slide and ion.label == best):
+                    mark = " \u2020" if sx.get("control") == "within" else ""
+                    dagger = dagger or bool(mark)
+                    rows.append(row[:1] + [name + mark] + row[2:])
         for v, best in unassigned:
-            rows.append(("?", "no ion within 20 ppm", f"{best[2].mz:.4f}" if best else "", f"{v:.4f}",
-                         f"{best[0]:.0f}" if best else "", ""))
-        has_species = bool(weak_rows) or any(rw[1] for rw in rows)
-        header = ["Ion"] + (["Species"] if has_species else []) + ["Calculated (mono.)", "Observed", "Error (ppm)",
-                                                                  "RT (min)"]
-        body = [[rw[0]] + ([rw[1] or "cyclic" if pep.topology == "head-to-tail" else rw[1] or "expected"]
-                           if has_species else []) + list(rw[2:]) for rw in rows]
-        weak_body = [[rw[0]] + ([rw[1]] if has_species else []) + list(rw[2:]) for rw in weak_rows]
-        write_csv(data_dir / f"{sid}_mz_table.csv", header + ["evidence"],
-                  [b_ + ["yes" if i >= n_main else ""] for i, b_ in enumerate(body)] + [w_ + ["weak"] for w_ in weak_body])
+            rows.append(["?", "no ion within 20 ppm", f"{best[2].mz:.4f}" if best else "", f"{v:.4f}",
+                         f"{best[0]:.0f}" if best else "", "", None])
+        top = max([rw[6] for rw in rows if rw[6]] or [0.0])
+
+        def rel(rw):
+            return f"{100 * rw[6] / top:.0f}" if rw[6] and top else ""
+        has_species = any(rw[1] for rw in rows)
+        header = ["Ion"] + (["Species"] if has_species else []) + ["Calc. (mono.)", "Observed", "Error (ppm)",
+                                                                  "RT (min)", "Rel. int. (%)"]
+        body = [[rw[0]] + ([rw[1] or product] if has_species else []) + rw[2:6] + [rel(rw)] for rw in rows]
+        write_csv(data_dir / f"{sid}_mz_table.csv",
+                  ["Ion", "Species", "Calculated (mono.)", "Observed", "Error (ppm)", "RT (min)", "Rel. int. (%)",
+                   "evidence", "same_compound_as", "vs_wrong_sequence"],
+                  [[rw[0], rw[1] or product] + rw[2:6] + [rel(rw), ev,
+                    f"{sx_['with']} ({sx_['with_kind']})" if sx_ and sx_.get("with") else "",
+                    {"within": "no stronger than a wrong-sequence match",
+                     "above": "stronger than any wrong-sequence match"}.get(sx_.get("control"), "") if sx_ else ""]
+                   for rw, ev, sx_ in detail])
         tx, ty, tw, avail = L["C_table"]
         max_rows = int(avail / row_need(7)) - 1         # 7 pt is the smallest the table goes
-        hidden = 0
-        if len(body) > max_rows:
-            hidden = len(body) - max_rows
-            body = body[:max_rows]
+        body = body[:max_rows]
         row_h = min(0.24, avail / (len(body) + 1))
-        widths = [0.75, 1.75, 1.25, 0.95, 0.95, 0.95] if has_species else [1.0, 1.5, 1.5, 1.3, 1.3]
+        widths = [0.65, 1.6, 1.05, 0.85, 0.85, 0.7, 0.9] if has_species else [0.9, 1.4, 1.2, 1.1, 1.0, 1.0]
         pad = 0.04            # cell margin left and right (in)
 
         def fits(pt):         # every cell on one line: a wrapped cell makes its row, and the table, taller
@@ -3291,7 +3529,8 @@ class Deck:
             col = 1
             for rw in body:
                 while text_width(rw[col], size) + 2 * pad + 0.04 > widths[col] and len(rw[col]) > 4:
-                    rw[col] = rw[col][:-2].rstrip() + "\u2026"
+                    keep_mark = " \u2020" if rw[col].endswith("\u2020") else ""
+                    rw[col] = rw[col][:len(rw[col]) - len(keep_mark) - 2].rstrip(" \u2026") + "\u2026" + keep_mark
         tbl_shape = s.shapes.add_table(len(body) + 1, len(header), Inches(tx), Inches(ty),
                                        Inches(tw), Inches(min(avail, row_h * (len(body) + 1))))
         tbl_shape._element.graphic.graphicData.tbl.tblPr.find(
@@ -3307,16 +3546,28 @@ class Deck:
                 c.margin_left = c.margin_right = Inches(pad)
                 set_cell(c, v, size, ri == 0, PP_ALIGN.LEFT if ci == 0 else PP_ALIGN.CENTER)
             tbl.rows[ri].height = Inches(row_h)
-        caption = "n.d. = not detected in the MS data."
-        if res.get("isomers"):
-            caption = "Same mass at another retention time: an isomer (e.g. an epimer). " + caption
-        if hidden or weak_rows:
-            caption += f" More in data/{sid}_mz_table.csv" + (f" ({hidden} more hits, {len(weak_rows)} weak)." if hidden
-                                                              else f" ({len(weak_rows)} weak).")
+        # caption, most needed first: it is cut at the end when it does not fit
+        more = len(compounds) - len(shown)
+        weak = sum(1 for sx in res["ranked"] if sx["status"] == "weak")
+        same = [sx["sp"].name for sx in res["ranked"] if sx["status"] == "yes" and sx.get("with") == "product"]
+        parts = []
         if entered:
-            caption = "Observed: values entered in samples.csv where given, otherwise found in the MS data. " + caption
+            parts.append("Observed: values entered in samples.csv where given, otherwise found in the MS data.")
+        if res.get("isomers"):
+            parts.append("Same mass at another retention time: an isomer (e.g. an epimer).")
+        parts.append("n.d. = not detected.")
+        if dagger:
+            parts.append("\u2020 a wrong sequence matches as strongly in this run.")
+        parts.append("Rel. int.: strongest ion here = 100.")
+        if same:
+            parts.append(f"In the product's peak (adducts, in-source ions): {', '.join(same[:4])}"
+                         + (f" and {len(same) - 4} more." if len(same) > 4 else "."))
+        if more or weak or len(detail) > len(rows):
+            counts = ", ".join(t for t in (f"{more} more compound{'s' if more != 1 else ''}" if more else "",
+                                           f"{weak} weak" if weak else "") if t)
+            parts.append(f"All ions: data/{sid}_mz_table.csv" + (f" ({counts})." if counts else "."))
         cap_y = ty + row_h * (len(body) + 1) + 0.05
-        self.text(s, tx, cap_y, tw, 0.16, caption, size=8, color="5E6873",
+        self.text(s, tx, cap_y, tw, 0.16, " ".join(parts), size=8, color="5E6873",
                   max_lines=2 if cap_y + 2 * line_height(8) <= L["D"][1] else 1)
 
         stem = Path(r["raw_file"]).stem
@@ -3370,8 +3621,25 @@ class Deck:
         # expected ions first (red, lifted if needed to stay clear), then the tallest other peaks (green)
         cands = [(3 * j + 1, m_, pint[j], f"{expected[round(m_, 4)]}\n{m_:.4f}", "C00000", True)
                  for j, m_ in enumerate(pmz) if round(m_, 4) in expected]
-        cands += [(3 * int(j) + 1, pmz[j], pint[j], f"{pmz[j]:.4f}", "008000", False)
-                  for j in np.argsort(pint)[::-1][:200] if pint[j] >= 1.0 and round(pmz[j], 4) not in expected]
+        # the rest: green for what is unexplained, then grey for ions that say nothing about this sample
+        # (on the known-ion list, in the blank, present all run, or in most other samples of the batch)
+        small = sorted((f["mz"], n) for n, f in enumerate(res.get("small_ions", [])) if "panel D" in f["where"])
+
+        def grey_name(m_):
+            pos = np.searchsorted([x for x, _ in small], m_)
+            for q in (pos - 1, pos):
+                if 0 <= q < len(small) and abs(small[q][0] - m_) <= m_ * ppm * 1e-6:
+                    f = res["small_ions"][small[q][1]]
+                    if f["peptide"] or small_ion_verdict(f) == "unknown":
+                        return None
+                    name = f["short"] or f["ladder"]
+                    return name if len(name) <= 18 else name[:17].rstrip() + "\u2026"
+            return None
+        rest = [(int(j), grey_name(pmz[j])) for j in np.argsort(pint)[::-1][:200]
+                if pint[j] >= 1.0 and round(pmz[j], 4) not in expected]
+        cands += [(3 * j + 1, pmz[j], pint[j], f"{pmz[j]:.4f}", "008000", False) for j, g in rest if g is None]
+        cands += [(3 * j + 1, pmz[j], pint[j], (g + "\n" if g else "") + f"{pmz[j]:.4f}", GREY, False)
+                  for j, g in rest if g is not None]
         sticks = (geo.X(pmz), geo.Y(pint))
         placed, dropped = place_labels(cands, geo, lambda l_, r_, own: stick_top(sticks, l_, r_, own), max_n=30)
         self.point_labels(ch.plots[0].series[0], placed, chart_h=L["D_chart"][3])
@@ -3383,8 +3651,15 @@ class Deck:
         note = res["note"]
         if missing_expected:
             note = (note + " " if note else "") + "Not labelled (no room): " + ", ".join(missing_expected)
+        legend = any(colour == GREY for _, _, colour, _ in placed)
+        nx, ny, nw, nh = L["D_note"]
         if note:
-            self.text(s, *L["D_note"], note, size=8, color="C00000", align=PP_ALIGN.RIGHT, max_lines=2)
+            self.text(s, nx, ny, nw, nh / 2 if legend else nh, note, size=8, color="C00000", align=PP_ALIGN.RIGHT,
+                      max_lines=1 if legend else 2)
+        if legend:
+            self.text(s, nx, ny + (nh / 2 if note else 0), nw, nh / 2,
+                      "Grey: listed contaminant, blank, background or batch-wide ion (not specific to this sample).",
+                      size=8, color=GREY, align=PP_ALIGN.RIGHT, max_lines=1)
 
         # E. TIC, Xcalibur style
         rt, tic = run.rt, run.tic
@@ -3415,14 +3690,14 @@ class Deck:
         pu = res.get("ms_purity")
         ch = self.xy_chart(s, *L["E_chart"], e_series,
                            "Time (min)", "Relative Abundance", xlim=(0, xmax), ylim=(0, TIC_YMAX), y_fmt=Y_FMT,
-                           x_major=0.5, x_fmt="0.0", margins=TIC_MARGINS)
+                           x_major=0.5, x_fmt="0.0", margins=TIC_MARGINS, vline=(float(rt[k]), SPEC_LINE))
         peaks = [i for i in range(len(ys)) if ys[i] >= 1.0 and ys[i] == ys[max(0, i - 3):i + 4].max()]
         cands = [(i, xs[i], ys[i], f"{xs[i]:.2f}", "008000", False) for i in sorted(peaks, key=lambda i: -ys[i])]
         trace = (geo.X(xs), geo.Y(ys))
         placed, _ = place_labels(cands, geo, lambda l_, r_, own: line_top(trace, l_, r_), max_n=41)
         off = 1 if blank_run is not None else 0
         self.point_labels(ch.plots[0].series[off], placed, chart_h=L["E_chart"][3])
-        self.text(s, *L["E_head_l"], f"RT: {rt.min():.2f}-{rt.max():.2f}     Spectrum: {rt[k]:.3f} min" + (f"      {purity_text(pu)}" if pu else ""),
+        self.text(s, *L["E_head_l"], f"RT: {rt.min():.2f}-{rt.max():.2f}     Dashed line: spectrum in D, {rt[k]:.2f} min" + (f"      {purity_text(pu)}" if pu else ""),
                   size=8, color="000000", max_lines=1)
         blank_txt = (f"   grey: blank {Path(blank_name).stem}" + (" (cut at 100)" if blank_clipped else "")) \
             if blank_run is not None else ""
@@ -3472,6 +3747,17 @@ class Deck:
                 notes.append(f"  {c['rt']:.2f} min, {c['rel']:.0f}% TIC: M={c['M']:.4f} (z={c['z']}, "
                              f"{c['M'] - pep.mass:+.4f} vs expected) - {', '.join(c['explain']) or 'unexplained'}"
                              f"{' - also in blank' if c['blank'] else ''}")
+        small_notes = [f for f in res.get("small_ions", []) if not f["peptide"]][:8]
+        if small_notes:
+            notes.append(f"Small ions the peptide search does not explain (all in data/{sid}_small_ions.csv; a name "
+                         f"or a formula is a mass match, not an identification):")
+            for f in small_notes:
+                what = f["known"] or f["ladder"] or small_ion_verdict(f)
+                if what == "unknown" and f["adduct_of"]:
+                    what += "; " + f["adduct_of"]
+                elif what == "unknown" and f["formulae"]:
+                    what += "; as [M+H]+ fits " + ", ".join(f["formulae"])
+                notes.append(f"  m/z {f['mz']:.4f} at {f['rt']:.2f} min: {what}")
         if r["notes"]:
             notes.append(r["notes"])
         s.notes_slide.notes_text_frame.text = "\n".join(notes)
@@ -3589,12 +3875,14 @@ def write_pdf(path, title, summary, pages):
             top = float(tic.max()) or 1.0
             if pg.get("blank") is not None:
                 ax.plot(pg["blank"][0], pg["blank"][1] / top * 100, color="#9aa0a6", lw=0.6)
+            ax.axvline(pg["spec_rt"], color="#" + SPEC_LINE, lw=0.8, ls=(0, (4, 3)), zorder=1.5)
             ax.plot(rt, tic / top * 100, color=ink, lw=0.6)
             ax.set_xlim(float(rt[0]), float(rt[-1]))
             ax.set_ylim(0, 115)
             ax.set_xlabel("Time (min)")
             ax.set_ylabel("Relative abundance")
             ax.set_title("TIC" + (", blank in grey" if pg.get("blank") is not None else "")
+                         + f", dashed line: spectrum above ({pg['spec_rt']:.2f} min)"
                          + (f"      {pg['purity']}" if pg.get("purity") else ""), fontsize=7.5, color=grey, loc="left")
             if pg.get("note"):
                 fig.text(0.06, 0.01, "\n".join(wrap_lines(pg["note"][:200], 7, 7.25)[:2]), fontsize=7, color=grey)
@@ -3608,6 +3896,351 @@ def write_pdf(path, title, summary, pages):
                 pdf.savefig(fig)
                 plt.close(fig)
     return True
+
+
+# ----------------------------------------------------------------------------
+# Small molecules: known ions, formula candidates, and what the rest of the batch says
+# ----------------------------------------------------------------------------
+# The built-in list. To change it, copy MS_report/known_ions_used.csv next to samples.csv (or into
+# the folder that holds building_blocks.csv) as known_ions.csv and edit that copy.
+# ions: how the neutral formula is seen (M+H, M+Na, M+K, M+NH4, 2M+H, 2M+Na, M+ for a formula that
+# is already the cation), or 'ladder' when the formula is the repeat unit of a polymer.
+DEFAULT_KNOWN_IONS = """name,formula,ions,class,notes
+Tetramethylurea,C5H12N2O,M+H M+Na,reagent,by-product of HATU / HBTU / HCTU
+Dimethylmorpholine urea,C7H14N2O2,M+H M+Na,reagent,by-product of COMU
+HOBt,C6H5N3O,M+H,reagent,coupling additive
+HOAt,C5H4N4O,M+H,reagent,coupling additive
+Oxyma,C5H6N2O3,M+H M+Na,reagent,coupling additive
+Diisopropylurea,C7H16N2O,M+H M+Na 2M+H,reagent,by-product of DIC
+Dicyclohexylurea,C13H24N2O,M+H M+Na,reagent,by-product of DCC
+Tripyrrolidinophosphine oxide,C12H24N3OP,M+H M+Na,reagent,by-product of PyBOP / PyAOP
+Fmoc-piperidine adduct,C19H21N,M+H,reagent,dibenzofulvene + piperidine from Fmoc removal
+Piperidine,C5H11N,M+H,reagent,Fmoc removal
+DIPEA,C8H19N,M+H,reagent,base
+Triethylamine,C6H15N,M+H,reagent,base
+N-Methylmorpholine,C5H11NO,M+H,reagent,base
+Collidine,C8H11N,M+H,reagent,base
+DMAP,C7H10N2,M+H,reagent,base
+DBU,C9H16N2,M+H,reagent,base
+Triphenylphosphine oxide,C18H15OP,M+H M+Na 2M+Na,reagent,from Pd(PPh3)4 deprotection
+DTT,C4H10O2S2,M+H M+Na,reagent,reducing agent
+DTT oxidised,C4H8O2S2,M+H M+Na,reagent,reducing agent
+TCEP,C9H15O6P,M+H,reagent,reducing agent
+TCEP oxide,C9H15O7P,M+H,reagent,reducing agent
+DMF,C3H7NO,M+H M+Na 2M+H,solvent,
+NMP,C5H9NO,M+H 2M+H,solvent,
+DMSO,C2H6OS,M+H M+Na 2M+H,solvent,
+Tris,C4H11NO3,M+H,buffer,
+HEPES,C8H18N2O4S,M+H M+Na,buffer,
+Phthalic anhydride,C8H4O3,M+H,plasticiser,fragment of every phthalate (m/z 149)
+Dibutyl phthalate,C16H22O4,M+H M+Na,plasticiser,tubing and plastic ware
+Dioctyl phthalate,C24H38O4,M+H M+Na M+NH4 2M+Na,plasticiser,tubing and plastic ware
+Butylbenzenesulfonamide,C10H15NO2S,M+H M+Na,plasticiser,plastic ware
+Palmitamide,C16H33NO,M+H M+Na,slip agent,plastic tubes and tips
+Oleamide,C18H35NO,M+H M+Na,slip agent,plastic tubes and tips
+Stearamide,C18H37NO,M+H M+Na,slip agent,plastic tubes and tips
+Erucamide,C22H43NO,M+H M+Na,slip agent,plastic tubes and tips
+Siloxane D5,C10H30O5Si5,M+H M+NH4,siloxane,septa and column bleed
+Siloxane D6,C12H36O6Si6,M+H M+NH4,siloxane,septa and column bleed
+Siloxane D7,C14H42O7Si7,M+H M+NH4,siloxane,septa and column bleed
+Siloxane D5 fragment,C9H27O5Si5,M+,siloxane,septa and column bleed (m/z 355)
+Siloxane D6 fragment,C11H33O6Si6,M+,siloxane,septa and column bleed (m/z 429)
+PEG,C2H4O,ladder,polymer,peaks 44.026 apart: PEG or a PEG detergent
+PPG,C3H6O,ladder,polymer,peaks 58.042 apart: polypropylene glycol
+Polysiloxane,C2H6OSi,ladder,polymer,peaks 74.019 apart
+Sodium trifluoroacetate cluster,C2F3NaO2,ladder,salt,peaks 135.975 apart
+Sodium formate cluster,CHNaO2,ladder,salt,peaks 67.987 apart
+Sodium acetate cluster,C2H3NaO2,ladder,salt,peaks 82.003 apart
+"""
+ION_FORMS = {        # how a neutral M is seen: (number of M, mass added)
+    "M+H": (1, PROTON), "M+Na": (1, MONO["Na"] - ELECTRON), "M+K": (1, MONO["K"] - ELECTRON),
+    "M+NH4": (1, MONO["N"] + 4 * MONO["H"] - ELECTRON), "2M+H": (2, PROTON),
+    "2M+Na": (2, MONO["Na"] - ELECTRON), "M+": (1, -ELECTRON),
+}
+# [M+X]+ minus [M+H]+. No NH4: 17.027 apart is as often a molecule and its own loss of ammonia.
+ADDUCT_SHIFTS = [("Na", MONO["Na"] - MONO["H"]), ("K", MONO["K"] - MONO["H"])]
+GREY = "7F7F7F"          # labels of ions that say nothing about this sample
+FORMULA_MAX_MASS = 500.0  # above this a mass fits too many formulae to be worth listing
+SMALL_MAX_MZ = 600.0      # a heavier singly charged ion is a peptide-sized unknown: see the peak lists
+VERDICT_ORDER = ("unknown", "on the known-ion list", "not sample-specific", "also in the blank", "background",
+                 "peptide-related")
+
+
+@dataclass
+class KnownIons:
+    mz: np.ndarray        # sorted m/z of every listed ion
+    names: list           # [(name with ion form and note, short name)], same order
+    ladders: list         # [(repeat mass, name)]
+    text: str = ""        # the file as read, copied into the report folder
+
+
+def find_known_ions_file(folder):
+    for p in (folder / "known_ions.csv", MASTER_DIR / "known_ions.csv"):
+        if p.exists():
+            return p
+    return None
+
+
+def load_known_ions(path=None):
+    text = Path(path).read_text(encoding="utf-8-sig") if path else DEFAULT_KNOWN_IONS
+    rows, ladders, problems = [], [], []
+    for i, r in enumerate(csv.DictReader(io.StringIO(text)), start=2):
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        try:
+            mass = formula_mass(parse_formula(r.get("formula") or ""))
+        except UserError as e:
+            problems.append(f"line {i} ({name}): {e}")
+            continue
+        note = (r.get("notes") or "").strip()
+        for form in (r.get("ions") or "M+H").split():
+            if form == "ladder":
+                ladders.append((mass, name))
+            elif form in ION_FORMS:
+                n, add = ION_FORMS[form]
+                full = name + ("" if form == "M+" else f" [{form}]+") + (f" ({note})" if note else "")
+                rows.append((n * mass + add, full, name))
+            else:
+                problems.append(f"line {i} ({name}): ion '{form}' is not one of {', '.join(ION_FORMS)}, ladder")
+    if problems:
+        raise UserError(f"Problems in {path or 'the built-in known-ion list'}:\n  " + "\n  ".join(problems))
+    rows.sort()
+    return KnownIons(np.array([r[0] for r in rows]), [r[1:] for r in rows], ladders, text)
+
+
+def known_ion(known, mz, ppm):
+    """(name with ion form and note, short name) of the listed ion nearest to mz, or None outside ppm.
+    A match is a mass match: it names a candidate, it does not identify the compound."""
+    if known is None or not len(known.mz):
+        return None
+    j = int(np.argmin(np.abs(known.mz - mz)))
+    return known.names[j] if abs(known.mz[j] - mz) <= mz * ppm * 1e-6 else None
+
+
+def ladder_members(smz, sint, known, ppm, min_len=3, min_rel=0.01):
+    """{peak index: polymer name} for peaks in a row of at least min_len peaks one repeat unit apart."""
+    out = {}
+    if known is None or not len(smz):
+        return out
+    floor = min_rel * float(sint.max())
+    strong = np.nonzero(sint >= floor)[0]
+    for unit, name in known.ladders:
+        nxt = {}
+        for j in strong:
+            t = smz[j] + unit
+            lo, hi = np.searchsorted(smz, [t * (1 - ppm * 1e-6), t * (1 + ppm * 1e-6)])
+            step = [q for q in range(lo, hi) if sint[q] >= floor]
+            if step:
+                nxt[int(j)] = max(step, key=lambda q: sint[q])
+        for start in set(nxt) - set(nxt.values()):
+            chain = [start]
+            while chain[-1] in nxt:
+                chain.append(nxt[chain[-1]])
+            if len(chain) >= min_len:
+                for q in chain:
+                    out.setdefault(q, name)
+    return out
+
+
+def formula_candidates(mz, ppm, r1=None, r2=None):
+    """Formulae of a neutral M whose [M+H]+ is mz within ppm: [(score, formula, ppm error)], best first.
+    C, H, N, O and S always; Cl or Br only when the M+2 peak (r2, relative to the monoisotopic peak)
+    is high enough to need one. Kept: whole rings-plus-double-bonds of 0 or more, 0.2 <= H/C <= 3.1,
+    N/C <= 1.3, O/C <= 1.2, S/C <= 0.8. Score: mass error, then how well the formula's M+1 (r1) and
+    M+2 match what was measured. A short list of candidates, never an identification."""
+    M = mz - PROTON
+    if not (40.0 < M <= FORMULA_MAX_MASS):
+        return []
+    tol = mz * ppm * 1e-6
+    halogens = [(0, 0)]
+    if r2 is not None and r2 >= 0.2:
+        halogens.append((1, 0))
+        if r2 >= 0.5:
+            halogens += [(2, 0), (0, 1)]
+    H, out = MONO["H"], []
+    for cl, br in halogens:
+        for s in range(3):
+            for n in range(9):
+                base = M - cl * MONO["Cl"] - br * MONO["Br"] - s * MONO["S"] - n * MONO["N"]
+                if base < 12:
+                    break
+                for o in range(13):
+                    rest = base - o * MONO["O"]
+                    if rest < 12:
+                        break
+                    for c in range(1, int(rest // 12) + 1):
+                        h = round((rest - 12 * c) / H)
+                        err = rest - 12 * c - h * H
+                        if h < 0 or abs(err) > tol:
+                            continue
+                        x = h + cl + br
+                        if (x + n) % 2 or 2 * c + n + 2 < x:     # rings + double bonds: whole, not negative
+                            continue
+                        if not (0.2 * c <= h <= 3.1 * c) or n > 1.3 * c or o > 1.2 * c or s > 0.8 * c:
+                            continue
+                        f = Counter({"C": c, "H": h, "N": n, "O": o, "S": s, "Cl": cl, "Br": br})
+                        f = Counter({e: k for e, k in f.items() if k})
+                        pat = iso_pattern(add_formula(f, Counter({"H": 1})), 3)
+                        score = (err / tol) ** 2
+                        if r1 is not None:
+                            p1 = pat[1] / pat[0]
+                            score += ((r1 - p1) / (0.15 * p1 + 0.01)) ** 2
+                        if r2 is not None:
+                            p2 = pat[2] / pat[0]
+                            score += ((r2 - p2) / (0.25 * p2 + 0.01)) ** 2
+                        out.append((float(score), hill(f), err / mz * 1e6))
+    return sorted(out)
+
+
+def run_digest(run, step=0.1, keep=2000):
+    """The run as one averaged spectrum per `step` min (the strongest `keep` peaks of each): small
+    enough to keep for every run of a batch, so that an ion of one sample can be looked up in the others.
+    [(first min, last min, m/z, intensity)]"""
+    out = []
+    ks = np.searchsorted(run.rt, np.arange(run.rt[0], run.rt[-1] + step, step))
+    for a, b in zip(ks[:-1], ks[1:]):
+        if b <= a:
+            continue
+        smz, sint = averaged_spectrum(run, int(a), int(b - 1))
+        if len(sint) > keep:
+            sel = np.sort(np.argsort(sint)[-keep:])
+            smz, sint = smz[sel], sint[sel]
+        out.append((float(run.rt[a]), float(run.rt[b - 1]), smz, sint))
+    return out
+
+
+def digest_level(digest, mz, rt, ppm, rt_tol=0.15):
+    """Highest intensity of this m/z within rt_tol min of rt in a digested run."""
+    return max((window_max(smz, sint, mz, ppm) for lo, hi, smz, sint in digest
+                if lo <= rt + rt_tol and hi >= rt - rt_tol), default=0.0)
+
+
+def batch_marks(feats, own, others, blank, ppm):
+    """For each small ion of a sample: in how many of the other samples (other peptides only) and
+    whether in the blank it is seen at the same retention time, at 10 % (blank: 20 %) of its level
+    here. 'common' = in two or more other samples and at least half of them: not from this peptide."""
+    for f in feats:
+        ref = digest_level(own, f["mz"], f["rt"], ppm) or f["inten"]
+        f["others_of"] = len(others)
+        f["others_n"] = sum(digest_level(d, f["mz"], f["rt"], ppm) >= 0.1 * ref for d in others)
+        f["common"] = f["others_n"] >= 2 and 2 * f["others_n"] >= len(others)
+        f["blank"] = blank is not None and digest_level(blank, f["mz"], f["rt"], ppm) >= 0.2 * ref
+
+
+def small_ion_features(run, res, ppm, known=None):
+    """Singly charged ions, and single peaks with no isotope neighbour, among the strongest ions of
+    each TIC peak and of the panel D spectrum: what a peptide search does not explain. Up to m/z
+    SMALL_MAX_MZ, or heavier when on the known-ion list or in a polymer ladder. An ion present all
+    run is listed once. [dict(mz, rt, inten, rel, z, where, r1, r2, all_run)], strongest first; z is
+    1, or 0 for a single peak."""
+    a0, b0 = spray_window(run)
+    bg = background_ions(run, a0, b0, ppm=ppm)
+    feats = []
+
+    def take(smz, sint, k, where, n, min_rel):
+        if not len(sint):
+            return
+        base, got_n = float(sint.max()), 0
+        in_ladder = ladder_members(smz, sint, known, ppm)
+        for j in np.argsort(sint)[::-1][:6 * n]:
+            if sint[j] < min_rel * base or got_n >= n:
+                break
+            got = cluster_mass(smz, sint, int(j))
+            if got is not None and got[1] != 1:
+                continue
+            mz, inten = (got[2], got[3]) if got else (float(smz[j]), float(sint[j]))
+            if got is None:       # a single peak only: neighbours mean a cluster whose charge was not read
+                lo, hi = np.searchsorted(smz, [mz - 1.05, mz + 1.05])
+                if any(abs(smz[q] - mz) > 0.01 and sint[q] >= 0.05 * inten for q in range(lo, hi)):
+                    continue
+            if mz > SMALL_MAX_MZ and int(j) not in in_ladder and known_ion(known, mz, ppm) is None:
+                continue
+            rt = float(run.rt[k])
+            all_run = bool(near_any(np.array([mz]), bg, ppm)[0])
+            same = next((f for f in feats if abs(f["mz"] - mz) <= mz * ppm * 1e-6
+                         and (all_run or abs(f["rt"] - rt) < 0.3)), None)
+            if same is not None:
+                if inten > same["inten"]:
+                    same.update(rt=rt, inten=inten, rel=100 * inten / base)
+                if where not in same["where"]:
+                    same["where"] += " + " + where
+                continue
+            lo2, hi2 = np.searchsorted(smz, [mz + 1.9940, mz + 2.0080])
+            feats.append(dict(mz=mz, rt=rt, inten=inten, rel=100 * inten / base, z=1 if got else 0, where=where,
+                              r1=window_max(smz, sint, mz + C13_SHIFT, ppm) / inten if got else None,
+                              r2=float(sint[lo2:hi2].max()) / inten if got and hi2 > lo2 else (0.0 if got else None),
+                              all_run=all_run))
+            got_n += 1
+
+    if b0 - a0 >= 30:
+        peaks, _ = hplc_peaks(run.rt[a0:b0 + 1], run.tic[a0:b0 + 1], skip_before=0.0)
+        for pk in peaks:
+            k = a0 + int(np.argmin(np.abs(run.rt[a0:b0 + 1] - pk["rt"])))
+            take(*averaged_spectrum(run, max(0, k - 3), min(len(run.rt) - 1, k + 3)), k, "TIC peak", 5, 0.05)
+    take(res["smz"], res["sint"], res["window"][2], "panel D", 40, 0.01)
+    return sorted(feats, key=lambda f: -f["inten"])
+
+
+def small_ion_verdict(f):
+    """What a small ion is taken to be, most telling reason first."""
+    if f.get("peptide"):
+        return "peptide-related"
+    if f["all_run"]:
+        return "background: present through the whole run"
+    if f.get("blank"):
+        return "also in the blank"
+    if f.get("common"):
+        return "not sample-specific: in most other samples"
+    if f.get("known") or f.get("ladder"):
+        return "on the known-ion list"
+    return "unknown"
+
+
+def describe_small_ions(feats, run, res, pep, blocks, others, known, ppm):
+    """Fill in, for each feature of this sample: the peptide explanation, the listed name, the polymer
+    ladder and (for what is still unknown) a few formula candidates."""
+    found = [h[0] for sx in res["species"] for h in sx["hits"].values()]
+    ladder = {round(float(res["smz"][j]), 4): name
+              for j, name in ladder_members(res["smz"], res["sint"], known, ppm).items()}
+    for f in feats:
+        mz = f["mz"]
+        f["peptide"] = ""
+        if any(abs(mz - x) <= mz * ppm * 1e-6 for x in found):
+            f["peptide"] = "an ion found by the search"
+        elif f["z"] == 1:
+            f["peptide"] = " | ".join(explain_mass(mz - PROTON, pep, blocks, others, tol_ppm=ppm, max_out=2))
+        hit = known_ion(known, mz, ppm)
+        f["known"], f["short"] = hit if hit else ("", "")
+        f["ladder"] = ladder.get(round(mz, 4), "")
+        f["formulae"], f["n_formulae"] = [], 0
+        f["adduct_of"] = next((f"[M+{el}]+ of m/z {g['mz']:.4f}" for el, shift in ADDUCT_SHIFTS for g in feats
+                               if abs(g["rt"] - f["rt"]) < 0.1 and abs(mz - g["mz"] - shift) <= mz * ppm * 1e-6), "")
+    unknown = [f for f in feats if f["z"] == 1 and not f["adduct_of"] and not f["known"] and not f["ladder"]
+               and small_ion_verdict(f).startswith(("unknown", "not sample-specific"))]
+    for f in unknown[:25]:
+        cands = formula_candidates(f["mz"], ppm, f["r1"], f["r2"])
+        f["formulae"], f["n_formulae"] = [f"{name} ({e:+.1f} ppm)" for _, name, e in cands[:3]], len(cands)
+
+
+def ladder_links(items, pep, blocks, ppm):
+    """For peaks with a neutral mass and no explanation: another peak of the run that is exactly one
+    residue of this sequence heavier or lighter. A row of such links is a deletion ladder."""
+    residues = {}
+    for u in pep.units:
+        b = blocks[u.code]
+        residues[b.code3 or b.code] = b.mass
+    for x in items:
+        if x.get("explain") or not x.get("M"):
+            continue
+        tol = max(x["M"] * ppm * 1e-6, 0.003)
+        for y in items:
+            if y is x or not y.get("M") or abs(y["rt"] - x["rt"]) < 0.02:
+                continue
+            for name, mass in residues.items():
+                for sign, word in ((-1, "minus"), (1, "plus")):
+                    if abs(x["M"] - y["M"] - sign * mass) <= tol:
+                        x["explain"] = x.get("explain", []) + [f"the {y['rt']:.2f} min peak (M = {y['M']:.3f}) {word} {name}"]
 
 
 def delta_evidence(res, pep, run, ppm):
@@ -3638,6 +4271,9 @@ def delta_evidence(res, pep, run, ppm):
                          formula=hill(sp.formula), carrier=sp.carrier or "H",
                          explanations=" / ".join(aliases), other_mass_fits=" / ".join(dict.fromkeys(alternatives)),
                          coeluting_partner="; ".join(partners), cyclic_mass_model="yes" if sx["cyclic_model"] else "",
+                         same_compound_as=f"{sx['with']} ({sx['with_kind']})" if sx.get("with") else "",
+                         vs_wrong_sequence={"within": "no stronger than a wrong-sequence match",
+                                            "above": "stronger than any wrong-sequence match"}.get(sx.get("control"), ""),
                          ions=", ".join(f"{ion.z}+ {mz:.4f} ({(mz / ion.mz - 1) * 1e6:+.1f} ppm)"
                                         for ion, mz, _ in ions)))
     return rows
@@ -3653,6 +4289,10 @@ def delta_pages(rows, width=104, per_page=40):
             body.extend(textwrap.wrap("Overlapping elution window: " + row["coeluting_partner"], width))
         if row["other_mass_fits"]:
             body.extend(textwrap.wrap("Overlapping mass fit: " + row["other_mass_fits"], width))
+        if row["same_compound_as"]:
+            body.extend(textwrap.wrap("Same peak and trace as: " + row["same_compound_as"], width))
+        if row["vs_wrong_sequence"].startswith("no stronger"):
+            body.extend(textwrap.wrap("Control: a wrong sequence gives a match as strong in this run.", width))
         if lines and len(lines) + len(body) + 1 > per_page:
             yield lines
             lines = []
@@ -3702,6 +4342,15 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
         others.append((r_["id"], "", p_.mass))
         for oname, add in open_forms(p_):
             others.append((r_["id"], oname.split(" (")[0], p_.mass + formula_mass(add)))
+    known_path = find_known_ions_file(folder)
+    known = load_known_ions(known_path)
+    digests = {}          # raw file -> the run in 0.1 min slices, to look one sample's ions up in the others
+    if len(samples) > 1:
+        print(f"Reading {len(samples)} runs for the batch comparison")
+        for r_, _ in samples:
+            if r_["raw_file"] not in digests:
+                digests[r_["raw_file"]] = run_digest(load_run(folder / r_["raw_file"], cache))
+    batch_rows, batch_ions = [], []
     for r, pep in samples:
         print(f"[{r['id']}] {r['name']}")
         run = load_run(folder / r["raw_file"], cache)
@@ -3716,6 +4365,11 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
             res_d = analyse(r, control[1], blocks, run, ppm, max_z, min_rel, min_scans)
             decoy_hits = sum(sx["status"] == "yes" for sx in res_d["species"][1:])
             control_count = len(res_d["species"]) - 1
+            # a delta match is 'at control level' when the wrong sequence gave one at least as strong
+            wrong = [(sx["n_z"], sx["rel"]) for sx in res_d["species"][1:] if sx["status"] == "yes"]
+            for sx in res["species"][1:]:
+                if sx["status"] == "yes":
+                    sx["control"] = "within" if any(n >= sx["n_z"] and rel >= sx["rel"] for n, rel in wrong) else "above"
         res["decoy_hits"] = decoy_hits
         res["control_id"] = control[0]["id"] if control else ""
         def targeted_names(peak_mass, rt):
@@ -3733,6 +4387,7 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
             c["explain"] = explain_mass(c["M"], pep, blocks, [o for o in others if o[0] != r["id"]], tol_ppm=ppm)
             c["explain"] = list(dict.fromkeys(targeted_names(c["M"], c["rt"]) + c["explain"]))
             c["blank"] = blank_level(blank_run, c["mz"]) >= 0.2 * c["inten"]
+        ladder_links(comps, pep, blocks, ppm)
         res["components"] = comps
         sid_ = re.sub(r"[^\w.-]+", "_", r["id"])
         write_csv(data_dir / f"{sid_}_main_peaks.csv",
@@ -3751,17 +4406,48 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
             for peak in pu["peaks"]:
                 if peak["M"]:
                     peak["explain"] = list(dict.fromkeys(targeted_names(peak["M"], peak["rt"]) + peak["explain"]))
+                hit = known_ion(known, peak["mz"], ppm) if peak["mz"] and (peak["z"] or 1) == 1 else None
+                peak["known"], peak["short"] = hit if hit else ("", "")
+            ladder_links(pu["peaks"], pep, blocks, ppm)
             write_csv(data_dir / f"{sid_}_ms_purity.csv",
                       ["rt_min", "start_min", "end_min", "tic_area_pct", "counted_as", "share_of_counted_pct",
-                       "product_pct_of_peak", "main_mz", "z", "neutral_mass", "possible_explanations"],
+                       "product_pct_of_peak", "main_mz", "z", "neutral_mass", "possible_explanations", "known_ion"],
                       [(f"{x['rt']:.2f}", f"{x['start']:.2f}", f"{x['end']:.2f}", f"{x['pct_tic']:.2f}",
                         PURITY_KIND[x["kind"]], f"{x['pct']:.2f}" if x["counted"] else "",
                         f"{100 * x['product_area'] / x['area']:.1f}" if x["area"] else "",
                         f"{x['mz']:.4f}" if x["mz"] else "", x["z"] or "", f"{x['M']:.4f}" if x["M"] else "",
-                        " | ".join(x["explain"])) for x in pu["peaks"]])
+                        " | ".join(x["explain"]), x["known"]) for x in pu["peaks"]])
+        try:        # singly charged ions the peptide search does not explain
+            feats = small_ion_features(run, res, ppm, known)
+            elsewhere = [digests[o["raw_file"]] for o, q in samples
+                         if o["raw_file"] != r["raw_file"] and o["raw_file"] in digests
+                         and abs(q.mass - pep.mass) > pep.mass * ppm * 1e-6]
+            if blank_name and ("blank", blank_name) not in digests:
+                digests[("blank", blank_name)] = run_digest(blank_run)
+            batch_marks(feats, digests.get(r["raw_file"]) or run_digest(run), elsewhere,
+                        digests.get(("blank", blank_name)), ppm)
+            describe_small_ions(feats, run, res, pep, blocks, [o for o in others if o[0] != r["id"]], known, ppm)
+            feats.sort(key=lambda f: (next(n for n, v in enumerate(VERDICT_ORDER) if small_ion_verdict(f).startswith(v)),
+                                      -f["inten"]))
+        except Exception as e:
+            feats = []
+            print(f"    small ions not listed: {e}")
+        res["small_ions"] = feats
+        write_csv(data_dir / f"{sid_}_small_ions.csv",
+                  ["rt_min", "mz", "rel_int_pct", "seen_in", "charge", "verdict", "known_ion", "polymer_ladder",
+                   "adduct_of", "in_blank", "in_other_samples", "peptide_explanation", "formula_candidates_as_M+H"],
+                  [(f"{f['rt']:.2f}", f"{f['mz']:.4f}", f"{f['rel']:.1f}", f["where"], "1+" if f["z"] else "single peak",
+                    small_ion_verdict(f), f["known"], f["ladder"], f["adduct_of"], "yes" if f["blank"] else "",
+                    f"{f['others_n']} of {f['others_of']}" if f["others_of"] else "no other peptide in this batch",
+                    f["peptide"], "; ".join(f["formulae"]) + (f" (best 3 of {f['n_formulae']})" if f["n_formulae"] > 3 else ""))
+                   for f in feats])
+        for f in feats:
+            if f.get("common") and not (f["peptide"] or f["all_run"] or f["blank"]):
+                batch_ions.append((r["id"], f))
         evidence = delta_evidence(res, pep, run, ppm)
         evidence_cols = ("evidence", "delta_Da", "rt_min", "from_min", "to_min", "formula", "carrier",
-                         "explanations", "other_mass_fits", "coeluting_partner", "cyclic_mass_model", "ions")
+                         "explanations", "other_mass_fits", "coeluting_partner", "cyclic_mass_model", "ions",
+                         "same_compound_as", "vs_wrong_sequence")
         write_csv(data_dir / f"{sid_}_delta_evidence.csv", evidence_cols,
                   ([row[key] for key in evidence_cols] for row in evidence))
         deck.add_sample(r, pep, blocks, res, run, blank_run, data_dir, folder, ppm, blank_name)
@@ -3799,6 +4485,7 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
             png=data_dir / f"{sid_}_structure.png", hplc=res.get("hplc"), table=table,
             smz=res["smz"], sint=res["sint"], labels=res["labels"], mz_range=(run.scan_lo, run.scan_hi),
             spec_title=f"{Path(r['raw_file']).stem}, spectrum averaged {run.rt[a_]:.2f}-{run.rt[b_]:.2f} min",
+            spec_rt=float(run.rt[k_]),
             rt=run.rt, tic=run.tic, blank=(blank_run.rt, blank_run.tic) if blank_run is not None else None,
             note=res.get("note", ""), purity=purity_text(pu)))
         def hit_text(sx):
@@ -3806,8 +4493,22 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
         line["same_mass_at"] = "; ".join(f"{run.rt[a_]:.2f} min ({share_:.1f} % of product)"
                                          for a_, share_, _, _ in res.get("isomers", []))
         line["deltas_searched"] = len(res["species"]) - 1
-        line["deltas_found"] = "; ".join(hit_text(sx) for sx in res["species"][1:] if sx["status"] == "yes")
+        line["deltas_found"] = "; ".join(hit_text(sx) for sx in res["species"][1:]
+                                         if sx["status"] == "yes" and not sx.get("with"))
         line["deltas_weak"] = "; ".join(hit_text(sx) for sx in res["species"][1:] if sx["status"] == "weak")
+        line["same_compound_ions"] = "; ".join(f"{sx['sp'].name} = {sx['with']} ({sx['with_kind']})"
+                                               for sx in res["species"][1:] if sx["status"] == "yes" and sx.get("with"))
+        line["deltas_at_control_level"] = "; ".join(sx["sp"].name for sx in res["species"][1:]
+                                                    if sx.get("control") == "within" and not sx.get("with"))
+        line["small_ions"] = "; ".join(        # what is worth a look: unknown or named, the strongest five
+            f"{f['mz']:.4f} at {f['rt']:.2f} min ({f['short'] or f['ladder'] or 'unknown'})"
+            for f in [f for f in feats if small_ion_verdict(f) in VERDICT_ORDER[:2]][:5])
+        batch_rows.append((r["id"], r["name"], {sx["sp"].name: (sx["status"], sx.get("control", ""))
+                                                for sx in res["species"][1:] if sx["hits"] and not sx.get("with")}))
+        for text in [e for x in (pu["peaks"] if pu else []) if x["pct_tic"] >= 5 for e in x["explain"][:1]] \
+                + [e for c in comps for e in c["explain"][:1]]:
+            if text.startswith("residues "):     # a chain that stopped growing, among the bigger peaks
+                batch_rows[-1][2]["truncated chain" + (", acetyl-capped" if "acetyl" in text else "")] = ("yes", "")
         line["delta_hits"] = sum(1 for sx in res["species"][1:] if sx["status"] == "yes")
         line["ring_mass_result"] = res["ring_mass_result"]
         line["search_ppm"] = ppm
@@ -3849,7 +4550,8 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
             c = comps[0]
             print(f"    biggest peak: {c['rt']:.2f} min, M={c['M']:.3f} (z={c['z']}, {c['M'] - pep.mass:+.3f} vs expected): "
                   f"{', '.join(c['explain']) or 'unexplained'}{' [also in blank]' if c['blank'] else ''}")
-    deck.add_overview(summary, f"{folder.name}: overview")
+    n_front = deck.add_overview(summary, f"{folder.name}: overview")
+    deck.add_batch(batch_rows, batch_ions, f"{folder.name}: across the batch", n_front)
     pptx_path = out / "MS_report.pptx"
     if (out / "~$MS_report.pptx").exists():   # open in PowerPoint: never write under it
         pptx_path = out / f"MS_report_{datetime.now():%Y%m%d-%H%M%S}.pptx"
@@ -3875,6 +4577,7 @@ def cmd_run(folder, blocks, blocks_path, ppm, max_z, only, min_rel, min_scans, p
         print(f"PDF not written: {e}")
     shutil.copy(folder / "samples.csv", out / "samples_used.csv")
     shutil.copy(blocks_path, out / "building_blocks_used.csv")
+    (out / "known_ions_used.csv").write_text(known.text)
     print(f"\nDone: {pptx_path}\n      {out / 'summary.csv'}")
     print(f"      {pdf_path}" if made else "      (no PDF: matplotlib is not installed)")
     print(f"      {sum(1 for x in summary if x['found'] == 'yes')}/{len(summary)} samples: expected mass found"

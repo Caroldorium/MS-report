@@ -155,13 +155,29 @@ FAM,,5-Carboxyfluorescein (amide),tag,C21H10O6,[*:1]C(=O)c1ccc2c(c1)C(=O)OC21c2c
   <tr><th>Panel</th><th>Shows</th></tr>
   <tr><td>A</td><td>Structure, formula and exact mass. The drawing is a starting point; open <code>data/&lt;id&gt;.mol</code> in ChemDraw to tidy it.</td></tr>
   <tr><td>B</td><td>HPLC trace. Without an HPLC file: a zoom on the product's strongest charge state, each isotope peak labelled with its measured m/z (monoisotopic in red). If the product is not found, the zoom shows where it would be; a nearby peak outside 5 ppm is labelled in orange with its error, because it is something else.</td></tr>
-  <tr><td>C</td><td>Calculated vs observed m/z, the error in ppm and the retention time, for the expected peptide and every confident delta hit. Side products often elute at another time than the product. <i>n.d.</i> = not detected.</td></tr>
-  <tr><td>D</td><td>MS spectrum averaged over the product's elution peak (minus the blank when there is one), full scan range. Red labels: expected ions and confident delta hits; green: other major peaks.</td></tr>
-  <tr><td>E</td><td>Total ion chromatogram, the blank in grey. The line above the chart gives the <b>MS purity estimate</b>.</td></tr>
+  <tr><td>C</td><td>Calculated vs observed m/z, the error in ppm, the retention time and the relative intensity (strongest ion in the table = 100), for the expected peptide and the three strongest other compounds, one row each (its strongest ion). <i>n.d.</i> = not detected. An adduct or in-source ion that elutes with a compound already listed gets no row of its own; the caption names those of the product. <b>&dagger;</b> marks a compound that a wrong sequence matches as strongly in this run. Everything else is in <code>data/&lt;id&gt;_mz_table.csv</code>.</td></tr>
+  <tr><td>D</td><td>MS spectrum averaged over the product's elution peak (minus the blank when there is one), full scan range. Red labels: expected ions and confident delta hits; green: other major peaks; grey: ions that say nothing about this sample (on the known-ion list, in the blank, present through the whole run, or in most other samples of the batch).</td></tr>
+  <tr><td>E</td><td>Total ion chromatogram, the blank in grey. The dashed blue line marks the retention time of the spectrum in D, also given above the chart with the <b>MS purity estimate</b>.</td></tr>
 </table>
 <p>Charts are pictures (300 dpi), so they look the same in every PowerPoint and when exported; text and the table stay editable, and the numbers behind each chart are in the <code>data</code> folder. Labels never overlap; a label that would not fit is left out (the slide says so for expected ions).</p>
 <h3>Overview slide and PDF</h3>
 <p>The first slide lists every sample: found or not, retention time, ppm error, the MS purity estimate (and the HPLC purity when there is an HPLC trace), and the confident delta hits. <b>MS_report_notebook.pdf</b> is the same report as a PDF for the lab notebook (an overview page, then one page per sample); <b>Open PDF</b> in the Results tab opens it. The PDF is a copy: edit the slides, not the PDF.</p>
+<h3>Across-the-batch slide</h3>
+<p>With two or more samples, the second slide has one row per other compound and one column per sample (&#9679; found, &#9675; weak), so a problem shared by many samples shows at a glance; <i>truncated chain</i> rows come from the biggest peaks (see below). Under it: the small ions that elute as a peak at the same time in most samples and are not in the blank. They do not come from one peptide.</p>
+<h3>Peaks the sequence does not explain</h3>
+<p>The biggest peaks are explained where possible (<code>_main_peaks.csv</code>, <code>_ms_purity.csv</code>, slide notes). Besides one or two changes to the expected mass, two more explanations are tried:</p>
+<ul>
+  <li><b>A stretch of the sequence</b> (three or more residues missing): <i>residues 5-16 only</i>, also with an acetyl cap when the stretch ends at the C-terminus. In a 20-sample test batch about 1 match in 25 was at the level a wrong sequence gives.</li>
+  <li><b>One residue away from another peak of the run</b>: <i>the 4.15 min peak plus Ser</i>. A row of these is a deletion ladder. About 1 in 6 was at chance level in the same batch, so read it as a hint.</li>
+</ul>
+<p><b>Small molecules.</b> <code>data/&lt;id&gt;_small_ions.csv</code> lists the singly charged ions among the strongest of each TIC peak, most informative first:</p>
+<ul>
+  <li><b>unknown</b>: with up to three formula candidates (C, H, N, O, S; Cl or Br only when the isotopes ask for one), read as [M+H]<sup>+</sup> and ranked by mass error and isotope pattern, or the note that it is the sodium or potassium adduct of another ion.</li>
+  <li><b>on the known-ion list</b>: a mass match with a coupling by-product, the Fmoc-piperidine adduct, a base, a plasticiser, a slip agent, a siloxane or a polymer ladder.</li>
+  <li><b>not sample-specific</b>: at the same retention time in two or more other samples (other peptides only) and at least half of them.</li>
+  <li><b>in the blank</b>, or <b>background</b> (present through the whole run).</li>
+</ul>
+<p>A name or a formula is a mass match, not an identification. To change the list, copy <code>MS_report/known_ions_used.csv</code> next to samples.csv as <code>known_ions.csv</code> and edit it (name, formula, ions such as <code>M+H M+Na</code> or <code>ladder</code> for a repeat unit).</p>
 <h3>MS purity estimate</h3>
 <p>Every sample gets a purity estimate from the MS data, no HPLC file needed. The TIC is integrated like an HPLC trace. The ion current that rises and falls together with the expected ions is the product: this collects its charge states, isotopes, adducts, dimers and in-source fragments without a list of them, and leaves out an impurity that elutes under the same peak with a different shape. Every other peptide-like peak is an impurity. <b>Purity = product / (product + impurities)</b>, in % of ion current.</p>
 <p>Left out of the sum: peaks that are also in the blank, peaks made only of background ions, and singly charged peaks lighter than 400 Da that the sequence does not explain (reagents, scavengers, plasticisers). <b>Run &rsaquo; Detection settings</b> changes the 400; 0 counts every peak. <code>data/&lt;id&gt;_ms_purity.csv</code> lists every peak with what it was counted as, its mass and what it could be; the Results tab shows the largest ones. No number is given when the product is not found or the evidence is weak.</p>
@@ -182,7 +198,9 @@ In summary.csv, <b>yes</b> means 2 or more charge states, or one at 5% of the ba
   <tr><td>data/&lt;id&gt;_hplc_peaks.csv</td><td>Every integrated HPLC peak with its area and area %; the product peak is marked.</td></tr>
   <tr><td>summary.csv</td><td>One line per sample: intact mass status, retention time, ppm, MS purity estimate, delta hits and independent comparison counts when available, main peaks.</td></tr>
   <tr><td>data/&lt;id&gt;_ms_purity.csv</td><td>Every integrated TIC peak: area %, counted as product / impurity / left out, mass and possible explanations.</td></tr>
-  <tr><td>data/&lt;id&gt;_mz_table.csv</td><td>Table C including weak hits.</td></tr>
+  <tr><td>data/&lt;id&gt;_mz_table.csv</td><td>Table C with every found ion: weak hits, all charge states, which compound an adduct or in-source ion belongs to, and the comparison with the wrong-sequence control.</td></tr>
+  <tr><td>data/&lt;id&gt;_small_ions.csv</td><td>Singly charged ions the sequence does not explain: verdict, name from the known-ion list, blank, other samples, formula candidates.</td></tr>
+  <tr><td>known_ions_used.csv</td><td>The known-ion list used for this report.</td></tr>
   <tr><td>data/&lt;id&gt;_main_peaks.csv</td><td>The biggest LC peaks: mass, difference from the expected mass, possible explanations, and whether it is also in the blank.</td></tr>
   <tr><td>data/&lt;id&gt;_spectrum.csv, _tic.csv, _blank_tic.csv, _hplc.csv, _isotope_zoom.csv</td><td>The numbers behind each chart (ready for Prism). The spectrum file has the blank and the subtracted values; the zoom file has the calculated isotope pattern too.</td></tr>
   <tr><td>data/&lt;id&gt;.mol / .svg / _structure.png</td><td>Structure for ChemDraw / as vector art / as a picture.</td></tr>
