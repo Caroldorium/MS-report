@@ -7,152 +7,198 @@
 <style>
 :root {
   color-scheme: light;
-  --ink: #16191d; --muted: #5f6b76; --faint: #8b949e;
-  --rule: #e3e6ea; --rule-strong: #cfd4da; --bg: #ffffff; --soft: #f6f7f9; --hover: #f1f4f8;
-  --accent: #002a5c; --accent-2: #0b4a8f; --accent-soft: #e9eff7;
-  --ok: #1a7f37; --ok-soft: #e7f4ea; --warn: #8a5a00; --warn-soft: #fff3d1; --bad: #b42318; --bad-soft: #fdeceb;
+  --ink: #000; --muted: #454545; --faint: #707070;
+  --rule: #dedede; --rule-strong: #000; --bg: #fff; --soft: #f5f5f5; --hover: #f2f2f2;
+  --accent: #000; --accent-2: #000; --accent-soft: #efefef;
+  --ok: #000; --ok-soft: #fff; --warn: #000; --warn-soft: #fff; --bad: #d1001f; --bad-soft: #fff;
+  --hatch: repeating-linear-gradient(-45deg, transparent 0 5px, rgba(0,0,0,.09) 5px 6px);
+  --line: 1.5px;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, monospace;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 var(--sans); }
-body { display: flex; flex-direction: column; overflow: hidden; }
+body { display: flex; flex-direction: column; overflow: hidden; caret-color: #000; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
-a { color: var(--accent-2); }
+a { color: var(--ink); text-underline-offset: 2px; }
+::selection { background: #000; color: #fff; }
+:focus-visible { outline: 2px solid #000; outline-offset: 2px; }
+::-webkit-scrollbar { width: 11px; height: 11px; }
+::-webkit-scrollbar-track { background: #fff; }
+::-webkit-scrollbar-thumb { background: #000; border: 4px solid #fff; border-radius: 6px; }
+::-webkit-scrollbar-thumb:hover { border-width: 3px; }
+::-webkit-scrollbar-corner { background: #fff; }
+svg.defs { position: absolute; width: 0; height: 0; }
+
+/* ink frame: a black outline drawn by hand. The frame wobbles, the text inside does not. */
+.btn, .chip, .pill, .modal, .warnbox, .okbox, .progress, .mres .struct, header, nav button { position: relative; }
+.btn, .chip, .pill, #toast { isolation: isolate; }
+.btn::before, .chip::before, .pill::before, .modal::before, .pop::before, .warnbox::before, .okbox::before, .progress::before,
+.mres .struct::before, #toast::before {
+  content: ''; position: absolute; inset: 0; border: var(--line) solid #000; border-radius: 3px; background: #fff;
+  filter: url(#wob); pointer-events: none; z-index: -1; }
+.btn:nth-of-type(even)::before, .chip:nth-of-type(even)::before, .mres:nth-of-type(even) .struct::before { filter: url(#wob2); }
+.modal::before, .pop::before, .warnbox::before, .okbox::before, .progress::before, .mres .struct::before { background: none; z-index: auto; }
 
 /* top bar */
-header { display: flex; align-items: center; gap: 18px; padding: 10px 18px 0; border-bottom: 1px solid var(--rule); flex: none; }
-.brand { font-weight: 650; letter-spacing: .01em; font-size: 14px; padding-bottom: 10px; }
-.folder { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding-bottom: 10px; }
+header { display: flex; align-items: center; gap: 18px; padding: 10px 18px 0; flex: none; }
+header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; border-top: var(--line) solid #000; filter: url(#wob); pointer-events: none; }
+.brand { white-space: nowrap; font-weight: 700; letter-spacing: .08em; font-size: 13px; text-transform: uppercase; padding-bottom: 10px; }
+.folder { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding-bottom: 10px; white-space: nowrap; }
 .folder b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 380px; }
 .folder span { color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; font-size: 12px; }
 nav { margin-left: auto; display: flex; gap: 2px; align-self: flex-end; }
-nav button { border: 0; background: none; padding: 7px 12px 9px; color: var(--muted); border-bottom: 2px solid transparent; font-weight: 500; }
+nav button { white-space: nowrap; border: 0; background: none; padding: 7px 12px 10px; color: var(--faint); font-weight: 500; }
 nav button:hover { color: var(--ink); }
-nav button.on { color: var(--ink); border-bottom-color: var(--accent); }
-nav button .dot { display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: var(--accent-2); margin-left: 5px; vertical-align: 2px; }
+nav button.on { color: var(--ink); font-weight: 650; }
+nav button.on::after { content: ''; position: absolute; left: 9px; right: 9px; bottom: 1px; border-top: 3px solid #000; border-radius: 2px; filter: url(#wob2); }
+nav button .dot { display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: #000; margin-left: 5px; vertical-align: 2px; }
 nav button .count { color: var(--faint); font-weight: 400; margin-left: 4px; }
 
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .page { flex: 1; min-height: 0; display: none; flex-direction: column; }
 .page.on { display: flex; }
 
-/* buttons */
-.btn { border: 1px solid var(--rule-strong); background: #fff; border-radius: 6px; padding: 5px 11px; line-height: 18px; white-space: nowrap; }
-.btn:hover { background: var(--hover); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 550; }
-.btn.primary:hover { background: var(--accent-2); }
-.btn.big { padding: 8px 18px; font-size: 14px; }
+/* buttons: white with an ink outline; they turn black under the pointer */
+.btn { border: 0; background: none; padding: 6px 12px; line-height: 18px; white-space: nowrap; font-weight: 500; transition: color .12s; }
+.btn::before { transition: background .12s; }
+.btn:hover { color: #fff; }
+.btn:hover::before { background: #000; }
+.btn:active { transform: translateY(1px); }
+.btn.primary { color: #fff; font-weight: 600; }
+.btn.primary::before { background: #000; }
+.btn.primary:hover { color: #000; }
+.btn.primary:hover::before { background: #fff; }
+.btn.big { padding: 9px 20px; font-size: 14px; }
 .btn.danger { color: var(--bad); }
-.btn:disabled { opacity: .45; cursor: default; background: #fff; }
-.btn.primary:disabled { background: var(--accent); }
-.link { border: 0; background: none; color: var(--accent-2); padding: 0; }
-.link:hover { text-decoration: underline; }
+.btn.danger::before { border-color: var(--bad); }
+.btn.danger:hover { color: #fff; }
+.btn.danger:hover::before { background: var(--bad); }
+.btn:disabled { color: var(--faint); cursor: default; transform: none; }
+.btn:disabled::before { border-style: dashed; border-color: var(--faint); background: #fff; }
+.link { border: 0; background: none; color: var(--ink); padding: 0; text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.link:hover { text-decoration-thickness: 2px; }
 
 /* toolbar */
 .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--rule); flex: none; flex-wrap: wrap; }
 .toolbar .grow { flex: 1; }
-.search { border: 1px solid var(--rule-strong); border-radius: 6px; padding: 5px 9px; width: 220px; }
-.search:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent-2); }
+.search { border: 1px solid #000; border-radius: 2px; padding: 5px 9px; width: 184px; background: #fff; }
+.search::placeholder { color: var(--faint); }
+.search:focus { outline: 2px solid #000; outline-offset: 1px; }
 .chips { display: flex; gap: 4px; }
-.chip { border: 1px solid var(--rule); background: #fff; border-radius: 999px; padding: 3px 10px; color: var(--muted); font-size: 12px; }
-.chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 550; }
-.chip.bad.on { border-color: var(--bad); color: var(--bad); background: var(--bad-soft); }
+.chip { border: 0; background: none; padding: 4px 11px; color: var(--muted); font-size: 12px; }
+.chip::before { border-width: 1px; }
+.chip:hover { color: #000; }
+.chip.on { color: #fff; font-weight: 600; }
+.chip.on::before { background: #000; }
+.chip.bad.on { color: var(--bad); }
+.chip.bad.on::before { background: #fff; border-color: var(--bad); border-width: var(--line); }
 .saved { color: var(--faint); font-size: 12px; }
-.bulk { display: none; align-items: center; gap: 8px; padding: 8px 18px; background: var(--accent-soft); border-bottom: 1px solid var(--rule); flex: none; flex-wrap: wrap; }
+.bulk { display: none; align-items: center; gap: 8px; padding: 8px 18px; background: var(--hatch); border-bottom: 1px solid var(--rule); flex: none; flex-wrap: wrap; }
 .bulk.on { display: flex; }
-.bulk b { color: var(--accent); margin-right: 6px; }
-.bulk label { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 5px; }
-.bulk select { border: 1px solid var(--rule-strong); border-radius: 5px; background: #fff; padding: 3px 6px; }
+.bulk b { color: var(--ink); margin-right: 6px; background: #fff; padding: 0 4px; }
+.bulk label { color: var(--ink); font-size: 12px; display: flex; align-items: center; gap: 5px; background: #fff; padding-left: 4px; }
+.bulk select { border: 1px solid #000; border-radius: 2px; background: #fff; padding: 3px 6px; }
 
 /* tables */
 .scroll { flex: 1; min-height: 0; overflow: auto; }
 table { border-collapse: separate; border-spacing: 0; width: 100%; }
-th { position: sticky; top: 0; z-index: 2; background: #fff; text-align: left; font-weight: 550; color: var(--muted); font-size: 12px;
-     padding: 7px 6px; border-bottom: 1px solid var(--rule-strong); white-space: nowrap; }
+th { position: sticky; top: 0; z-index: 2; background: #fff; text-align: left; font-weight: 650; color: var(--ink); font-size: 12px;
+     padding: 7px 6px; border-bottom: var(--line) solid #000; white-space: nowrap; }
 th[data-sort] { cursor: pointer; }
-th[data-sort]:hover { color: var(--ink); }
-td { padding: 3px 6px; border-bottom: 1px solid var(--rule); vertical-align: top; }
-tr:hover td { background: #fbfcfd; }
+th[data-sort]:hover { text-decoration: underline; text-underline-offset: 3px; }
+td { padding: 3px 6px; border-bottom: 1px solid var(--rule); vertical-align: top; font-variant-numeric: tabular-nums; }
+tr:hover td { background: #f8f8f8; }
 td.c, th.c { text-align: center; }
 td.r, th.r { text-align: right; }
 .num { color: var(--faint); font-variant-numeric: tabular-nums; padding-top: 8px; text-align: right; }
 .mono { font-family: var(--mono); font-size: 12px; }
-#samplesTable { table-layout: fixed; min-width: 1330px; }
-#samplesTable.all { min-width: 1930px; }
-.cell { width: 100%; border: 1px solid transparent; background: transparent; border-radius: 4px; padding: 3px 5px; min-height: 26px; }
-.cell:hover { border-color: var(--rule); }
-.cell:focus { outline: none; border-color: var(--accent-2); background: #fff; box-shadow: 0 0 0 2px var(--accent-soft); }
+#samplesTable { table-layout: fixed; min-width: 1440px; }
+#samplesTable.all { min-width: 2040px; }
+.cell { width: 100%; border: 1px solid transparent; background: transparent; border-radius: 2px; padding: 3px 5px; min-height: 26px; }
+.cell:hover { border-color: #b5b5b5; }
+.cell:focus { outline: none; border-color: #000; background: #fff; box-shadow: 0 0 0 1px #000; }
 select.cell { appearance: none; -webkit-appearance: none; padding-right: 18px; cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--faint) 50%), linear-gradient(135deg, var(--faint) 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, #000 50%), linear-gradient(135deg, #000 50%, transparent 50%);
   background-position: calc(100% - 9px) 11px, calc(100% - 5px) 11px; background-size: 4px 4px; background-repeat: no-repeat; }
-.cell.err { border-color: var(--bad); background: var(--bad-soft); }
+.cell.err { border-color: var(--bad); box-shadow: 0 0 0 1px var(--bad); background: #fff; }
 .cell.empty { color: var(--faint); }
 .deltas { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .info { font-size: 11.5px; color: var(--muted); padding: 1px 6px 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .info .m { font-family: var(--mono); font-size: 11px; color: var(--ink); }
 .info .e { color: var(--bad); }
-.info .g { color: var(--warn); }
-tr.rerr td:first-child { box-shadow: inset 3px 0 0 var(--bad); }
+.info .g { color: var(--ink); font-style: italic; }
+tr.rerr .num { color: var(--bad); font-weight: 700; }
 tr.rskip td { color: var(--faint); }
-tr.rskip td:first-child { box-shadow: inset 3px 0 0 var(--rule-strong); }
 tr.rblank td { background: var(--soft); }
-tr.sel td { background: var(--accent-soft) !important; }
-input[type=checkbox] { accent-color: var(--accent); margin: 7px 0 0 4px; }
+tr.sel td { background: var(--hatch) !important; }
+input[type=checkbox] { accent-color: #000; margin: 7px 0 0 4px; }
 
-/* pills */
-.pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11.5px; font-weight: 550; white-space: nowrap; }
-.pill.yes { background: var(--ok-soft); color: var(--ok); }
-.pill.weak { background: var(--warn-soft); color: var(--warn); }
-.pill.no { background: var(--soft); color: var(--muted); }
-.pill.blank { background: var(--soft); color: var(--muted); font-weight: 450; }
+/* status: found is solid ink, weak is a dashed outline, not found is red */
+.pill { display: inline-block; padding: 1px 9px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.pill::before { border-width: 1px; }
+.pill.yes { color: #fff; }
+.pill.yes::before { background: #000; }
+.pill.weak::before { border-style: dashed; }
+.pill.no { color: var(--bad); }
+.pill.no::before { border-color: var(--bad); }
+.pill.blank { color: var(--faint); font-weight: 450; }
+.pill.blank::before { border-color: #b5b5b5; }
 
-/* cards, empty states */
-.center { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 56px 24px; }
-.card { width: min(680px, 100%); }
-.card h1 { font-size: 22px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
-.card h2 { font-size: 13px; font-weight: 600; margin: 26px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.card p { color: var(--muted); margin: 0 0 16px; }
-.recent { border-top: 1px solid var(--rule); }
+/* start page and empty states: a small thing in a lot of white */
+.center { flex: 1; overflow: auto; display: flex; justify-content: center; padding: 9vh 24px 56px; }
+.card { width: min(620px, 100%); }
+.card h1 { font-size: 24px; font-weight: 650; margin: 0 0 8px; letter-spacing: -.015em; }
+.card h2 { font-size: 12px; font-weight: 650; margin: 44px 0 8px; color: var(--ink); text-transform: uppercase; letter-spacing: .08em; }
+.card p { color: var(--muted); margin: 0 0 20px; max-width: 62ch; }
+.sketch { display: block; width: 236px; height: 112px; margin: 0 0 30px -6px; overflow: visible; }
+.sketch g { filter: url(#wob2); }
+.sketch path { fill: none; stroke: #000; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sketch .p { stroke: var(--bad); stroke-width: 2.4; }
+@media (prefers-reduced-motion: reduce) { .btn, .btn::before { transition: none; } }
+.recent { border-top: var(--line) solid #000; }
 .recent button { display: flex; width: 100%; text-align: left; gap: 12px; align-items: baseline; border: 0; border-bottom: 1px solid var(--rule); background: none; padding: 9px 4px; }
-.recent button:hover { background: var(--hover); }
-.recent b { font-weight: 550; }
+.recent button:hover { background: #000; color: #fff; }
+.recent button:hover span { color: #cfcfcf; }
+.recent b { font-weight: 600; }
 .recent span { color: var(--faint); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.facts { border-top: 1px solid var(--rule); margin: 0 0 18px; }
+.facts { border-top: var(--line) solid #000; margin: 0 0 18px; }
 .facts div { display: flex; gap: 12px; padding: 7px 2px; border-bottom: 1px solid var(--rule); }
 .facts dt { width: 150px; color: var(--muted); flex: none; }
 .facts dd { margin: 0; }
 
 /* run page */
-.runpage { flex: 1; overflow: auto; padding: 22px 28px 40px; }
-.runcols { display: grid; grid-template-columns: minmax(320px, 520px) minmax(300px, 1fr); gap: 34px; align-items: start; }
-.section h3 { font-size: 13px; font-weight: 600; margin: 0 0 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.runpage { flex: 1; overflow: auto; padding: 26px 28px 40px; }
+.runcols { display: grid; grid-template-columns: minmax(320px, 520px) minmax(300px, 1fr); gap: 40px; align-items: start; }
+.section h3 { font-size: 12px; font-weight: 650; margin: 0 0 10px; color: var(--ink); text-transform: uppercase; letter-spacing: .08em; }
 .opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 2px; border-bottom: 1px solid var(--rule); }
-.opt:first-of-type { border-top: 1px solid var(--rule); }
-.opt input { margin-top: 3px; accent-color: var(--accent); }
+.opt:first-of-type { border-top: var(--line) solid #000; }
+.opt input { margin-top: 3px; accent-color: #000; }
 .opt small { display: block; color: var(--muted); }
 .settings { display: grid; grid-template-columns: 1fr 90px; gap: 6px 12px; align-items: center; margin-top: 8px; }
-.settings input { border: 1px solid var(--rule-strong); border-radius: 5px; padding: 4px 7px; text-align: right; width: 90px; }
+.settings input, .settings select { border: 1px solid #000 !important; border-radius: 2px !important; padding: 4px 7px; text-align: right; width: 90px; background: #fff; }
 .settings small { color: var(--faint); display: block; }
-.warnbox { background: var(--bad-soft); border: 1px solid #f4c7c3; color: var(--bad); border-radius: 8px; padding: 10px 12px; margin: 12px 0; }
-.okbox { background: var(--ok-soft); border: 1px solid #bfe2c8; border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; }
-.okbox b { color: var(--ok); }
-.progress { height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; margin: 10px 0 6px; }
-.progress div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
-pre.log { background: var(--soft); border: 1px solid var(--rule); border-radius: 8px; padding: 10px 12px; font: 11.5px/1.45 var(--mono);
-          max-height: 46vh; overflow: auto; white-space: pre-wrap; margin: 10px 0 0; color: #33393f; }
+.warnbox { color: var(--bad); padding: 11px 13px; margin: 12px 0; }
+.warnbox::before { border-color: var(--bad); }
+.okbox { padding: 12px 14px; margin: 0 0 12px; }
+.okbox b { color: var(--ink); }
+.progress { height: 12px; margin: 10px 0 6px; padding: 3px; }
+.progress div { height: 100%; background: #000; width: 0; transition: width .3s; }
+pre.log { background: #fff; border: 1px solid #b5b5b5; border-radius: 2px; padding: 10px 12px; font: 11.5px/1.45 var(--mono);
+          max-height: 46vh; overflow: auto; white-space: pre-wrap; margin: 10px 0 0; color: #222; }
 details summary { cursor: pointer; color: var(--muted); margin-top: 10px; }
 
 /* results */
 .stats { display: flex; gap: 28px; padding: 14px 18px; border-bottom: 1px solid var(--rule); align-items: baseline; flex-wrap: wrap; flex: none; }
-.stat b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stat b { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .stat span { color: var(--muted); margin-left: 6px; }
 .stats .grow { flex: 1; }
-.detail td { background: #fcfcfd; padding: 14px 18px 18px; }
+.detail td { background: #fff; padding: 16px 18px 20px; border-bottom: var(--line) solid #000; }
+tr.detail:hover td { background: #fff; }
 .detail .grid { display: grid; grid-template-columns: 260px 1fr; gap: 24px; }
-.detail img { width: 260px; height: 220px; object-fit: contain; border: 1px solid var(--rule); border-radius: 8px; background: #fff; }
-.detail h4 { margin: 0 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.detail img { width: 260px; height: 220px; object-fit: contain; border: 1px solid #000; border-radius: 2px; background: #fff; }
+.detail h4 { margin: 0 0 6px; font-size: 11.5px; color: var(--ink); font-weight: 650; text-transform: uppercase; letter-spacing: .08em; }
 .detail table { width: auto; margin-bottom: 14px; }
 .detail table td, .detail table th { position: static; padding: 3px 10px 3px 0; font-size: 12px; border-bottom: 1px solid var(--rule); background: none; }
 .detail p { margin: 0 0 12px; }
@@ -163,7 +209,7 @@ tr.clickable { cursor: pointer; }
 .trunc { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* blocks */
-#blocksTable { table-layout: fixed; min-width: 1360px; }
+#blocksTable { table-layout: fixed; min-width: 1460px; }
 .errtext { color: var(--bad); font-size: 11.5px; }
 .note { color: var(--muted); font-size: 12px; }
 
@@ -173,20 +219,21 @@ nav.nofolder button[data-tab=blocks], nav:not(.nofolder) button[data-tab=home] {
 
 /* mass calculator */
 .masspage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 400px) 1fr; }
-.massin { padding: 18px 20px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
-.massin h3, .massout h3 { font-size: 13px; font-weight: 600; margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-textarea.seqbox { border: 1px solid var(--rule-strong); border-radius: 6px; padding: 8px 10px; font: 12px/1.5 var(--mono); resize: vertical;
-  min-height: 190px; width: 100%; color: var(--ink); white-space: pre; overflow: auto; }
-textarea.seqbox:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent-2); }
+.massin { padding: 20px 20px; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
+.massin h3, .massout h3 { font-size: 12px; font-weight: 650; margin: 0; color: var(--ink); text-transform: uppercase; letter-spacing: .08em; }
+textarea.seqbox { border: 1px solid #000; border-radius: 2px; padding: 8px 10px; font: 12px/1.5 var(--mono); resize: vertical;
+  min-height: 190px; width: 100%; color: var(--ink); white-space: pre; overflow: auto; background: #fff; }
+textarea.seqbox::placeholder { color: var(--faint); }
+textarea.seqbox:focus { outline: 2px solid #000; outline-offset: 1px; }
 .fields { display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; align-items: center; }
 .fields label { color: var(--muted); }
-.fields input, .fields select { border: 1px solid var(--rule-strong); border-radius: 5px; padding: 4px 7px; background: #fff; min-width: 0; }
+.fields input, .fields select { border: 1px solid #000; border-radius: 2px; padding: 4px 7px; background: #fff; min-width: 0; }
 .massout { min-height: 0; overflow: auto; padding: 0 22px 40px; }
-.masshead { display: flex; align-items: center; gap: 10px; padding: 14px 0 10px; position: sticky; top: 0; background: #fff; z-index: 2; border-bottom: 1px solid var(--rule-strong); }
+.masshead { display: flex; align-items: center; gap: 10px; padding: 14px 0 10px; position: sticky; top: 0; background: #fff; z-index: 2; border-bottom: var(--line) solid #000; }
 .masshead .grow { flex: 1; }
-.mres { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1.4fr); gap: 6px 24px; padding: 14px 0 16px; border-bottom: 1px solid var(--rule); }
+.mres { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(300px, 1.4fr); gap: 6px 24px; padding: 16px 0 18px; border-bottom: 1px solid var(--rule); }
 .mres .title { grid-column: 1 / -1; display: flex; gap: 10px; align-items: baseline; min-width: 0; }
-.mres .title b { font-weight: 600; white-space: nowrap; }
+.mres .title b { font-weight: 650; white-space: nowrap; }
 .mres .title span { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
 .mres .three { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; margin: 0 0 8px; }
 .mres dl { display: grid; grid-template-columns: 130px 1fr; gap: 3px 10px; margin: 0 0 10px; }
@@ -195,7 +242,7 @@ textarea.seqbox:focus { outline: 2px solid var(--accent-soft); border-color: var
 .mres table { width: auto; }
 .mres table td, .mres table th { position: static; padding: 3px 18px 3px 0; font-size: 12px; background: none; }
 .mres table td:last-child { font-family: var(--mono); text-align: right; padding-right: 0; }
-.mres .struct { border: 1px solid var(--rule); border-radius: 8px; min-height: 150px; display: flex; align-items: center; justify-content: center; background: #fff; align-self: start; }
+.mres .struct { min-height: 150px; display: flex; align-items: center; justify-content: center; background: #fff; align-self: start; padding: 3px; }
 .mres .struct img { width: 100%; display: block; }
 .mres.bad { grid-template-columns: 1fr; }
 .mempty { color: var(--muted); padding: 40px 0; max-width: 520px; }
@@ -204,7 +251,7 @@ textarea.seqbox:focus { outline: 2px solid var(--accent-soft); border-color: var
 .modal.wide { width: min(1180px, 96vw); max-height: 90vh; display: flex; flex-direction: column; }
 .pgrid { display: grid; grid-template-columns: minmax(260px, 2fr) 3fr; gap: 14px; min-height: 0; flex: 1; }
 .pgrid textarea.seqbox { height: 46vh; resize: none; }
-.pprev { border: 1px solid var(--rule); border-radius: 6px; overflow: auto; height: 46vh; }
+.pprev { border: 1px solid #000; border-radius: 2px; overflow: auto; height: 46vh; }
 .pprev table td, .pprev table th { padding: 4px 8px; font-size: 12px; }
 .pprev td.n { white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .pprev td.s { font-family: var(--mono); font-size: 11.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -212,38 +259,45 @@ textarea.seqbox:focus { outline: 2px solid var(--accent-soft); border-color: var
 .pprev td.g { color: var(--faint); }
 .pbar { display: flex; gap: 14px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 .pbar label { color: var(--muted); display: flex; gap: 6px; align-items: center; }
-.pbar select { border: 1px solid var(--rule-strong); border-radius: 5px; background: #fff; padding: 3px 6px; }
+.pbar select { border: 1px solid #000; border-radius: 2px; background: #fff; padding: 3px 6px; }
 .pbar .grow { flex: 1; }
 .or { color: var(--faint); margin: 0 10px; }
 
-/* popover, modal, toast */
-.pop { position: fixed; z-index: 20; background: #fff; border: 1px solid var(--rule-strong); border-radius: 10px; box-shadow: 0 12px 32px rgba(10,20,30,.16);
-       width: 420px; max-height: 70vh; display: flex; flex-direction: column; }
+/* popover, modal, toast: no shadows, the room has no light source */
+.pop { position: fixed; z-index: 20; background: #fff; width: 420px; max-height: 70vh; display: flex; flex-direction: column; }
+.pop::before { border-width: 2px; }
 .pop .body { overflow: auto; padding: 12px 14px; }
 .pop .foot { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--rule); align-items: center; }
-.pop .foot input { flex: 1; border: 1px solid var(--rule); border-radius: 5px; padding: 4px 7px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
-.pop h5 { margin: 12px 0 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.pop .foot input { flex: 1; border: 1px solid #b5b5b5; border-radius: 2px; padding: 4px 7px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.pop h5 { margin: 12px 0 4px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink); }
 .pop label { display: flex; gap: 8px; padding: 3px 0; align-items: baseline; }
 .pop label small { color: var(--faint); }
 .pop .codes { columns: 2; column-gap: 14px; }
 .pop .codes label { break-inside: avoid; font-size: 12px; }
 .pop .codes label span { font-family: var(--mono); }
-.veil { position: fixed; inset: 0; background: rgba(20,25,30,.28); z-index: 30; display: flex; align-items: center; justify-content: center; }
-.modal { background: #fff; border-radius: 12px; width: min(460px, 92vw); padding: 20px 22px 16px; box-shadow: 0 20px 50px rgba(0,0,0,.22); }
-.modal h3 { margin: 0 0 8px; font-size: 15px; }
+.pop input[type=checkbox] { margin: 0; }
+.veil { position: fixed; inset: 0; background: rgba(255,255,255,.86); z-index: 30; display: flex; align-items: center; justify-content: center; }
+.modal { background: #fff; width: min(460px, 92vw); padding: 22px 24px 18px; }
+.modal::before { border-width: 2px; }
+.modal h3 { margin: 0 0 8px; font-size: 15px; font-weight: 650; }
 .modal p { color: var(--muted); margin: 0 0 16px; white-space: pre-wrap; }
 .modal .row { display: flex; gap: 8px; justify-content: flex-end; }
-#toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 8px 14px; border-radius: 8px;
+#toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); color: #fff; padding: 8px 14px;
          font-size: 12.5px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 40; max-width: 70vw; }
+#toast::before { background: #000; }
 #toast.on { opacity: 1; }
 iframe { border: 0; flex: 1; width: 100%; }
 .hidden { display: none !important; }
-body.dropping::after { content: 'Drop the data folder to open it'; position: fixed; inset: 10px; border: 2px dashed var(--accent-2); border-radius: 14px;
-  background: rgba(233,239,247,.88); display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 600; color: var(--accent); z-index: 50; pointer-events: none; }
+body.dropping::after { content: 'Drop the data folder to open it'; position: fixed; inset: 12px; border: 2px dashed #000; border-radius: 3px;
+  background: rgba(255,255,255,.93); display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 650; color: #000; z-index: 50; pointer-events: none; }
 #updateNote { font-size: 12px; padding-bottom: 10px; white-space: nowrap; }
 </style>
 </head>
 <body>
+<svg class="defs" aria-hidden="true"><defs>
+  <filter id="wob" x="-5%" y="-40%" width="110%" height="180%"><feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="3" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" xChannelSelector="R" yChannelSelector="G"/></filter>
+  <filter id="wob2" x="-5%" y="-40%" width="110%" height="180%"><feTurbulence type="fractalNoise" baseFrequency="0.03" numOctaves="2" seed="11" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.6" xChannelSelector="R" yChannelSelector="G"/></filter>
+</defs></svg>
 <header>
   <div class="brand">MS Report</div>
   <div class="folder" id="folderBox"></div>
@@ -342,6 +396,7 @@ async function renderHome() {
   S.state = S.state || await api('state');
   const rec = (S.state.recent || []);
   $('#page-home').innerHTML = `<div class="center"><div class="card">
+    <svg class="sketch" viewBox="0 0 236 112" aria-hidden="true"><g><path d="M4 100 C60 99 120 101.5 232 100"/><path class="s" d="M22 100 L21 86"/><path class="s" d="M38 100 L39 91"/><path class="s" d="M57 100 L56 70"/><path class="s" d="M71 100 L72 88"/><path class="s" d="M88 100 L87 48"/><path class="s" d="M96 100 L97 78"/><path class="s" d="M118 100 L117 84"/><path class="s p" d="M150 100 L151 8"/><path class="s" d="M158 100 L157 56"/><path class="s" d="M166 100 L167 85"/><path class="s" d="M188 100 L187 74"/><path class="s" d="M207 100 L208 90"/></g></svg>
     <h1>Make an MS report</h1>
     <p>Choose the folder that holds the .raw files, together with the synthesis Excel sheet or a CSV of sequences.
        The report is saved inside that folder, in MS_report.</p>
@@ -399,9 +454,10 @@ const COLS = [
   {f: 'sequence', label: 'Sequence', w: null, tip: 'One letter per residue; (Aib) for non-canonical; K[Biotin] for a side-chain tag; Ac-…-NH2 for the ends of a linear peptide. Three-letter codes also work: H-Ala-Gly-Lys(Biotin)-NH2'},
   {f: 'topology', label: 'Topology', w: 124, sel: true, tip: 'head-to-tail (cyclic) or linear'},
   {f: 'bridges', label: 'Bridges', w: 104, tip: 'Optional side-chain bridges by residue position: C11-C18 for a disulfide, K3-D7 for a lactam; several separated by ", ". "disulfide" alone pairs the only two Cys.'},
+  {f: 'tfa', label: 'TFA', w: 104, sel: true, tip: 'before TFA: the sample was taken before the TFA cleavage, so the side chains still carry their protecting groups and the expected mass is the protected peptide'},
   {f: 'raw_file', label: 'Raw file', w: 196, sel: true, tip: 'The MS run of this sample'},
   {f: 'blank_file', label: 'Blank', w: 150, sel: true, tip: 'Blank (solvent) run for this sample: grey trace behind the TIC, subtracted from the spectrum, and main peaks also in the blank are marked'},
-  {f: 'spectrum_rt', label: 'Line at (min)', w: 92, tip: 'Optional: retention time for the red line in E and the spectrum in D. Empty = at the expected product if found, otherwise at the TIC maximum (grey line). In Results you can pick one of the biggest LC peaks.'},
+  {f: 'spectrum_rt', label: 'Spectrum RT (min)', w: 124, tip: 'Optional: retention time for the spectrum in panel D. Empty = at the expected-ion peak, a supported delta peak, or the TIC maximum. In Results you can pick one of the biggest LC peaks.'},
   {f: 'find_deltas', label: 'Find deltas', w: 142, tip: 'What else to search for besides the expected peptide'},
   {f: 'role', label: 'Role', w: 86, sel: true, tip: 'sample, or blank (a solvent run; gets no slide)'},
   {f: 'hplc_file', label: 'HPLC file', w: 160, sel: true, more: true, tip: 'Optional 2-column export (time, absorbance) for panel B'},
@@ -417,6 +473,7 @@ function options(f, value) {
   const I = S.info, raws = I.raw_files || [];
   if (f === 'topology') return o('', 'choose…', value) + o('head-to-tail', 'head-to-tail', value) + o('linear', 'linear', value) +
     (value && !['head-to-tail', 'linear'].includes(value) ? o(value, value + ' (unknown)', value) : '');
+  if (f === 'tfa') return o('after', 'after TFA', ['', 'after'].includes(value) ? 'after' : value) + o('before', 'before TFA', value) + (value && !['after', 'before'].includes(value) ? o(value, value + ' (unknown)', value) : '');
   if (f === 'role') return o('sample', 'sample', value || 'sample') + o('blank', 'blank', value) + (value && !['sample', 'blank', ''].includes(value) ? o(value, value, value) : '');
   if (f === 'raw_file' || f === 'hplc_file') {
     const list = f === 'raw_file' ? raws : (I.hplc_files || []);
@@ -482,7 +539,7 @@ function renderSamples() {
       <div class="grow"></div>
       <button class="btn" id="sReread" title="Read the sequence file again and rebuild samples.csv (the old one is kept as samples_old.csv)">Re-read sequences…</button>
       <button class="btn" id="sExcel" title="Open samples.csv in Excel. Save there, then come back here; the table reloads.">Open in Excel</button>
-      <button class="btn" id="sPaste" title="Paste a list of sequences (one per line, or name and sequence from Excel or Word). Rows without a sequence are filled first.">Paste sequences…</button>
+      <button class="btn" id="sPaste" title="Paste a list of sequences (one per line, FASTA, or name and sequence from Excel or Word). Rows without a sequence are filled first.">Paste sequences…</button>
       <button class="btn" id="sAdd">Add row</button>
       <span class="saved" id="savedState">${S.dirty ? '' : 'Saved'}</span>
       <button class="btn primary" id="sSave" ${S.dirty ? '' : 'disabled'}>Save</button>
@@ -555,11 +612,12 @@ function paintRow(i) {
     if (I.mass) {
       parts.push(`${I.residues} res`, `<span class="m">${esc(I.formula)}</span>`, `M <span class="m">${I.mass.toFixed(4)}</span>`);
       (I.ions || []).slice(0, 3).forEach(([l, mz]) => parts.push(`${esc(l)} <span class="m">${mz.toFixed(4)}</span>`));
+      if (I.protection) parts.splice(1, 0, `<span class="g" title="Before TFA: the mass includes these protecting groups">protected: ${esc(I.protection)}</span>`);
       if (I.deltas != null) parts.push(`${I.deltas} deltas`);
       if (I.guess) parts.push(`<span class="g">mass ${errs.bridges ? 'without the bridge' : 'guessed until topology is set'}</span>`);
     }
     if (v.skipped) parts.unshift('<span class="g">no raw file: skipped</span>');
-    const labels = {id: 'ID', sequence: 'Sequence', topology: 'Topology', bridges: 'Bridges', raw_file: 'Raw file', blank_file: 'Blank', hplc_file: 'HPLC', find_deltas: 'Find deltas', observed_mz: 'Observed', role: 'Role', spectrum_rt: 'Line at', purity_rt: 'Purity peak'};
+    const labels = {id: 'ID', sequence: 'Sequence', topology: 'Topology', bridges: 'Bridges', tfa: 'TFA', raw_file: 'Raw file', blank_file: 'Blank', hplc_file: 'HPLC', find_deltas: 'Find deltas', observed_mz: 'Observed', role: 'Role', spectrum_rt: 'Spectrum RT', purity_rt: 'Purity peak'};
     const e = Object.entries(errs).map(([f, m]) => `<span class="e">${labels[f] || f}: ${esc(m)}</span>`);
     parts.unshift(...e);
   }
@@ -574,6 +632,7 @@ function renderBulk() {
   B.innerHTML = `<b>${plural(n, 'row')} selected</b>
     <label>Topology <select data-bulk="topology"><option value="">…</option><option>head-to-tail</option><option>linear</option></select></label>
     <label>Blank <select data-bulk="blank_file"><option value="__">…</option>${options('blank_file', '__bulk')}</select></label>
+    <label>TFA <select data-bulk="tfa"><option value="">…</option><option value="after">after TFA</option><option value="before">before TFA</option></select></label>
     <label>Role <select data-bulk="role"><option value="">…</option><option>sample</option><option>blank</option></select></label>
     <button class="btn" id="bulkDeltas">Find deltas…</button>
     <button class="btn danger" id="bulkDelete">Delete rows</button>
@@ -676,7 +735,7 @@ function newRow() {
   const blank = blanks.length ? blanks.sort((a, b) => blanks.filter(x => x === b).length - blanks.filter(x => x === a).length)[0] : (S.info.blank_guess || [''])[0] || '';
   const tops = S.rows.map(r => r.topology).filter(t => ['head-to-tail', 'linear'].includes(t));
   const topology = tops.length ? tops.sort((a, b) => tops.filter(x => x === b).length - tops.filter(x => x === a).length)[0] : '';
-  const r = {_k: ++KEY, id: String(nums.length ? Math.max(...nums) + 1 : S.rows.length + 1), name: '', sequence: '', topology, bridges: '', raw_file: '', blank_file: blank,
+  const r = {_k: ++KEY, id: String(nums.length ? Math.max(...nums) + 1 : S.rows.length + 1), name: '', sequence: '', topology, bridges: '', tfa: S.rows.filter(x => x.tfa === 'before').length > S.rows.filter(x => (x.role || 'sample') !== 'blank').length / 2 ? 'before' : 'after', raw_file: '', blank_file: blank,
     hplc_file: '', role: 'sample', find_deltas: 'auto', observed_mz: '', notes: ''};
   S.extra.forEach(c => r[c] = '');
   return r;
@@ -839,12 +898,13 @@ function renderRun() {
       </div>
       <details style="margin-top:22px"><summary>Detection settings</summary>
         <div class="settings">
-          <span>Instrument<small>sets the mass tolerance</small></span><select id="setInst" style="width:90px;border:1px solid var(--rule-strong);border-radius:5px;padding:4px 3px;background:#fff">
+          <span>Instrument<small>sets the mass tolerance</small></span><select id="setInst" style="padding:4px 3px;text-align:left">
             ${[['5', 'Orbitrap'], ['3', 'FT-ICR'], ['20', 'Q-TOF'], ['', 'Custom']].map(([v, l]) => `<option value="${v}"${(v ? +v === +d.ppm : ![5, 3, 20].includes(+d.ppm)) ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <span>Mass tolerance (ppm)<small>Orbitrap 5, FT-ICR 3, Q-TOF 20</small></span><input id="setPpm" type="number" step="0.5" min="0.5" value="${d.ppm}">
           <span>Highest charge state<small>default 6</small></span><input id="setZ" type="number" min="1" max="12" value="${d.max_charge}">
           <span>Smallest peak (% of base peak)<small>default 1</small></span><input id="setRel" type="number" step="0.5" min="0" value="${d.min_rel}">
           <span>Scans in a row needed<small>default 8</small></span><input id="setScans" type="number" min="1" value="${d.min_scans}">
+          <span>MS purity: leave out singly charged peaks lighter than (Da)<small>default 400 (reagents, plasticisers); 0 counts every peak</small></span><input id="setMin" type="number" step="50" min="0" value="${d.purity_min_mass ?? 400}">
         </div>
         <button class="link" id="setReset" style="margin-top:8px">Back to defaults</button>
       </details>
@@ -856,14 +916,14 @@ function renderRun() {
   $('#runGo').onclick = startRun;
   const rc = $('#runCancel'); if (rc) rc.onclick = () => api('cancel');
   const saveSet = () => { const s = runSettings(); S.state.settings = s; api('remember_settings', s); };
-  ['setPpm', 'setZ', 'setRel', 'setScans'].forEach(id => $('#' + id).onchange = saveSet);
+  ['setPpm', 'setZ', 'setRel', 'setScans', 'setMin'].forEach(id => $('#' + id).onchange = saveSet);
   const instOf = v => [5, 3, 20].includes(+v) ? String(+v) : '';
   $('#setInst').onchange = e => { if (e.target.value) { $('#setPpm').value = e.target.value; saveSet(); } };
   $('#setPpm').addEventListener('input', e => { $('#setInst').value = instOf(e.target.value); });
-  $('#setReset').onclick = () => { const D = st.defaults; $('#setPpm').value = D.ppm; $('#setZ').value = D.max_charge; $('#setRel').value = D.min_rel; $('#setScans').value = D.min_scans; $('#setInst').value = instOf(D.ppm); saveSet(); };
+  $('#setReset').onclick = () => { const D = st.defaults; $('#setPpm').value = D.ppm; $('#setZ').value = D.max_charge; $('#setRel').value = D.min_rel; $('#setScans').value = D.min_scans; $('#setMin').value = D.purity_min_mass; $('#setInst').value = instOf(D.ppm); saveSet(); };
   if (S.lastRun) paintRunStatus(S.lastRun);
 }
-function runSettings() { return {ppm: +$('#setPpm').value, max_charge: +$('#setZ').value, min_rel: +$('#setRel').value, min_scans: +$('#setScans').value}; }
+function runSettings() { return {ppm: +$('#setPpm').value, max_charge: +$('#setZ').value, min_rel: +$('#setRel').value, min_scans: +$('#setScans').value, purity_min_mass: +$('#setMin').value}; }
 async function startRun() {
   if (S.dirty && !(await saveSamples())) return;
   const plan = runPlan();
@@ -920,6 +980,9 @@ function paintRunStatus(r) {
 async function loadResults(quiet) {
   const r = await api('results');
   if (!r.ok) { if (!quiet) showError(r.error); return; }
+  if (S.results?.summary !== r.summary || S.results?.revision !== r.revision) {
+    PLOTS.traces = {}; PLOTS.rt = {}; PLOTS.spec = null;
+  }
   S.results = r; updateCounts();
   if (S.tab === 'results') renderResults();
   if (S.tab === 'samples' && $('#samplesTable')) renderTable();
@@ -927,15 +990,17 @@ async function loadResults(quiet) {
 const FOUND = {yes: 'found', weak: 'weak', no: 'not found'};
 const RCOLS = [
   {k: 'id', l: 'ID'}, {k: 'name', l: 'Name'}, {k: 'found', l: 'Expected'}, {k: 'rt_min', l: 'RT (min)', n: true, c: 'r'},
-  {k: 'ions_found', l: 'Ions'}, {k: 'mean_ppm', l: 'ppm', n: true, c: 'r'}, {k: 'purity_pct', l: 'Purity %', n: true, c: 'r', tip: 'Area of the product peak in the HPLC trace, as a percentage of all integrated peaks'}, {k: 'strongest', l: 'Strongest species'},
-  {k: 'delta_hits', l: 'Delta hits', n: true, c: 'r', tip: 'Confident delta hits; in brackets the same search with another peptide\'s sequence (chance level)'},
+  {k: 'ions_found', l: 'Ions'}, {k: 'mean_ppm', l: 'ppm', n: true, c: 'r'}, {k: 'ms_purity_pct', l: 'MS purity %', n: true, c: 'r', tip: 'Estimate from the MS data: ion current that elutes with the product, as a percentage of the integrated TIC area of the peptide peaks. Not a UV purity.'}, {k: 'purity_pct', l: 'HPLC %', n: true, c: 'r', tip: 'Area of the product peak in the HPLC trace, as a percentage of all integrated peaks (needs an HPLC file)'}, {k: 'strongest', l: 'Strongest searched ion'},
+  {k: 'delta_hits', l: 'Delta hits', n: true, c: 'r', tip: 'Matched delta formulas. Brackets give the control count when an independent comparable sample exists.'},
   {k: 'main_peaks', l: 'Biggest LC peak'}, {k: 'blank', l: 'Blank'}];
 function renderResults() {
   const P = $('#page-results'), R = S.results;
   if (!R || !R.rows.length) { P.innerHTML = `<div class="center"><div class="card"><h1>No report yet</h1><p>Make one in the Run tab. Results appear here and in MS_report inside the folder.</p></div></div>`; return; }
   const rows = R.rows;
   const n = k => rows.filter(r => r.found === k).length;
-  const own = rows.reduce((a, r) => a + (+r.delta_hits || 0), 0), chance = rows.reduce((a, r) => a + (+r.delta_hits_with_wrong_sequence || 0), 0);
+  const own = rows.reduce((a, r) => a + (+r.delta_hits || 0), 0);
+  const controls = rows.filter(r => r.control_id);
+  const controlText = controls.length ? controls.reduce((a, r) => a + Number(r.delta_hits_with_wrong_sequence), 0) + ' control matches across ' + controls.length + ' runs' : 'no independent control';
   let list = rows.filter(r => S.resFilter === 'all' || r.found === S.resFilter);
   if (S.resSort) { const {k, dir} = S.resSort, col = RCOLS.find(c => c.k === k);
     list = [...list].sort((a, b) => { const x = a[k] || '', y = b[k] || ''; const c = col && col.n ? ((+x || -1e9) - (+y || -1e9)) : String(x).localeCompare(String(y), undefined, {numeric: true}); return dir * c; }); }
@@ -943,7 +1008,7 @@ function renderResults() {
       <div class="stat"><b>${n('yes')}</b><span>of ${rows.length} found</span></div>
       <div class="stat"><b>${n('weak')}</b><span>weak</span></div>
       <div class="stat"><b>${n('no')}</b><span>not found</span></div>
-      <div class="stat" title="Treat delta hits as leads, not proof"><b>${own}</b><span>delta hits · ${chance} by chance</span></div>
+      <div class="stat" title="Treat delta hits as leads, not proof"><b>${own}</b><span>delta hits · ${controlText}</span></div>
       <div class="grow"></div>
       <span class="note">Made ${esc(R.made)}</span>
       ${R.pptx ? '<button class="btn primary" id="rDeck">Open slides</button>' : ''}${R.pdf ? '<button class="btn" id="rPdf" title="The same report as a PDF, for the lab notebook">Open PDF</button>' : ''}<button class="btn" id="rCsv">Open summary.csv</button><button class="btn" id="rFolder">Show in Finder</button>
@@ -955,9 +1020,9 @@ function renderResults() {
   $('#rChips').onclick = e => { const b = e.target.closest('.chip'); if (b) { S.resFilter = b.dataset.k; renderResults(); } };
   $$('#resTable th[data-sort]').forEach(th => th.onclick = () => { const k = th.dataset.sort; S.resSort = S.resSort && S.resSort.k === k ? {k, dir: -S.resSort.dir} : {k, dir: 1}; renderResults(); });
   $$('#resTable tr.clickable').forEach(tr => tr.onclick = () => { S.resOpen = S.resOpen === tr.dataset.id ? null : tr.dataset.id; renderResults(); });
-  $$('[data-rtset]').forEach(b => b.onclick = () => setLine(b.dataset.rtset, $('[data-rtfor]').value.trim()));
-  $$('[data-rtclear]').forEach(b => b.onclick = () => setLine(b.dataset.rtclear, ''));
-  $$('[data-rtuse]').forEach(b => b.onclick = () => setLine(b.dataset.rtuse, b.dataset.rt));
+  $$('[data-rtset]').forEach(b => b.onclick = () => setSpectrumTime(b.dataset.rtset, $('[data-rtfor]').value.trim()));
+  $$('[data-rtclear]').forEach(b => b.onclick = () => setSpectrumTime(b.dataset.rtclear, ''));
+  $$('[data-rtuse]').forEach(b => b.onclick = () => setSpectrumTime(b.dataset.rtuse, b.dataset.rt));
   $$('#resTable tr.detail').forEach(tr => tr.onclick = e => e.stopPropagation());
   const open = S.resOpen && rows.find(x => x.id === S.resOpen); if (open) mountPlots(open);
   const pd = $('#rPdf'); if (pd) pd.onclick = () => api('open', {path: R.pdf});
@@ -966,46 +1031,58 @@ function renderResults() {
   $('#rFolder').onclick = () => api('open', {path: R.out, reveal: false});
 }
 const PEAKCOLS = ['rt_min', 'tic_rel_pct', 'mono_mz', 'z', 'neutral_mass', 'delta_vs_expected', 'also_in_blank', 'possible_explanations'];
-function lineText(r) {
+function spectrumTimeText(r) {
   const sr = S.rows.find(x => x.id === r.id), cur = sr ? (sr.spectrum_rt || '') : '';
-  const now = cur ? `Set to <b>${esc(cur)} min</b>.` : (r.found === 'no' ? 'At the TIC maximum (the product was not found).' : 'At the expected product.');
+  const recorded = r.spectrum_rt_min ? `Report spectrum at <b>${esc(r.spectrum_rt_min)} min</b> (${esc(r.spectrum_source)}).` : '';
+  const now = cur ? `Set to <b>${esc(cur)} min</b>.` : recorded || (r.found === 'no' ? 'At the TIC maximum (the product was not found).' : r.found === 'weak' ? 'At the weak expected-ion peak.' : 'At the expected-ion peak.');
   return `${now} Move it to <input class="search" data-rtfor="${esc(r.id)}" value="${esc(cur)}" placeholder="min" style="width:70px;padding:3px 6px"> min
     <button class="btn" data-rtset="${esc(r.id)}">Set</button>${cur ? ` <button class="link" data-rtclear="${esc(r.id)}">Back to automatic</button>` : ''}`;
 }
-async function setLine(id, rt) {
+async function setSpectrumTime(id, rt) {
   const row = S.rows.find(x => x.id === id);
   if (!row) { showError(`Sample ${id} is not in samples.csv any more.`); return; }
   if (rt && !(+rt >= 0)) { showError(`'${rt}' is not a time in minutes.`); return; }
   row.spectrum_rt = rt; markDirty();
   if (!(await saveSamples())) return;
   await validate(); renderResults();
-  const v = await ask(rt ? `Line for ${id} set to ${rt} min` : `Line for ${id} back to automatic`,
+  const v = await ask(rt ? `Spectrum time for ${id} set to ${rt} min` : `Spectrum time for ${id} back to automatic`,
     'Saved in samples.csv. The slides change when the report is made again (all samples; converted files are reused, so it is quick).',
     [{label: 'Later', value: false}, {label: 'Make report again', value: true, primary: true}]);
   if (v) { S.runOpt = 'all'; setTab('run'); if (!runPlan().bad.length) startRun(); }
 }
 function resRow(r) {
   const peak = (r.main_peaks || '').split('; ')[0] || '';
-  const ch = r.delta_hits_with_wrong_sequence;
+  const ch = r.control_id ? r.delta_hits_with_wrong_sequence : null;
   const row = `<tr class="clickable" data-id="${esc(r.id)}">
     <td>${esc(r.id)}</td><td>${esc(r.name)}</td><td><span class="pill ${esc(r.found)}">${FOUND[r.found] || esc(r.found)}</span></td>
-    <td class="r">${esc(r.rt_min)}</td><td class="mono">${esc(r.ions_found)}</td><td class="r">${esc(r.mean_ppm)}</td><td class="r">${esc(r.purity_pct || '')}</td><td>${esc(r.strongest)}</td>
+    <td class="r">${esc(r.rt_min)}</td><td class="mono">${esc(r.ions_found)}</td><td class="r">${esc(r.mean_ppm)}</td><td class="r" title="${esc(r.ms_purity_note || '')}">${r.ms_purity_pct ? esc(Math.round(+r.ms_purity_pct)) : ''}</td><td class="r">${esc(r.purity_pct || '')}</td><td>${esc(r.strongest)}</td>
     <td class="r">${esc(r.delta_hits)}${ch !== '' && ch != null ? ` <span class="note">(${esc(ch)})</span>` : ''}</td>
     <td><div class="trunc" title="${esc(r.main_peaks)}">${esc(peak)}</div></td><td class="note">${esc((r.blank || '').replace(/\.raw$/i, ''))}</td></tr>`;
   if (S.resOpen !== r.id) return row;
   const tbl = (rows, cols) => rows.length ? `<table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(x => `<tr>${cols.map(c => `<td>${esc(x[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="note">none</p>';
   const mz = r._mz_table || [], mp = r._main_peaks || [];
+  const pu = (r._ms_purity || []).filter(x => +x.tic_area_pct >= 0.5).sort((a, b) => b.tic_area_pct - a.tic_area_pct).slice(0, 12);
+  const PUCOLS = [['rt_min', 'RT (min)'], ['tic_area_pct', 'TIC area %'], ['counted_as', 'Counted as'], ['share_of_counted_pct', 'Share %'], ['neutral_mass', 'Mass'], ['possible_explanations', 'Could be']];
+  const puText = r.ms_purity_pct
+    ? `${esc(r.ms_purity_pct)} % of the integrated ion current of the peptide peaks (${esc(r.ms_purity_all_peaks_pct)} % when every peak is counted). An estimate: species ionise differently, so use it to compare crude samples, not as an HPLC purity.`
+    : `Not estimated${r.ms_purity_note ? ': ' + esc(r.ms_purity_note) : ''}.`;
   return row + `<tr class="detail"><td colspan="${RCOLS.length}"><div class="grid">
     <div>${r._svg ? `<img src="${fileUrl(r._svg)}" alt="Structure of ${esc(r.name)}">` : ''}<p class="mono" style="margin-top:8px;white-space:normal;word-break:break-all">${esc(r.sequence)}</p><p class="note">${esc(r.formula)} · M ${esc(r.mono_mass)}</p></div>
     <div>
+      ${r.ring_mass_result ? `<h4>Cyclization assessment</h4><p>${esc(r.ring_mass_result)}</p>` : ''}
+      <h4>Delta evidence</h4>
+      ${r._deltas?.length ? tbl(r._deltas, ['delta_Da','rt_min','evidence','explanations','other_mass_fits','coeluting_partner','ions']) : esc(r.spectrum_source ? 'No delta passed the search thresholds.' : r.deltas_found || 'See m/z table.')}
+      <p class="note">${r.control_id ? `Comparison sample ${esc(r.control_id)} · ${esc(r.delta_hits_with_wrong_sequence)}/${esc(r.control_deltas_searched)} delta formulas matched.` : 'No independent comparable control recorded.'}</p>
       <h4>m/z table</h4>${tbl(mz, mz.length ? Object.keys(mz[0]) : [])}
-      <h4>Deltas found</h4><p>${esc(r.deltas_found || 'none')}</p>
+
       ${r.deltas_weak ? `<h4>Weak (not on the slide)</h4><p class="note">${esc(r.deltas_weak)}</p>` : ''}
       ${r.observed_entered ? `<h4>Observed m/z you entered</h4><p>${esc(r.observed_entered)}</p>` : ''}
-      <h4>Red line (E) and spectrum (D)</h4>
-      <p>${lineText(r)}</p>
+      <h4>Spectrum retention time (panel D)</h4>
+      <p>${spectrumTimeText(r)}</p>
+      <h4>MS purity estimate</h4><p>${puText}</p>
+      ${pu.length ? `<table><thead><tr>${PUCOLS.map(c => `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${pu.map(x => `<tr>${PUCOLS.map(c => `<td>${esc(x[c[0]])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
       <h4>Biggest LC peaks</h4>${mp.length ? `<table><thead><tr><th></th>${PEAKCOLS.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${
-        mp.map(x => `<tr><td><button class="link" data-rtuse="${esc(r.id)}" data-rt="${esc(x.rt_min)}" title="Put the red line and the spectrum at this peak">use</button></td>${PEAKCOLS.map(c => `<td>${esc(x[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="note">none</p>'}
+        mp.map(x => `<tr><td><button class="link" data-rtuse="${esc(r.id)}" data-rt="${esc(x.rt_min)}" title="Use this peak for the slide spectrum">use</button></td>${PEAKCOLS.map(c => `<td>${esc(x[c])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="note">none</p>'}
     </div></div>
     <div id="plots"><h4>Chromatogram and spectrum</h4><p class="note pnote"></p>
       <canvas id="pChrom"></canvas><p class="note snote"></p><canvas id="pSpec"></canvas></div></td></tr>`;
@@ -1032,41 +1109,46 @@ function makePlot(canvas, opt) {
     ctx.clearRect(0, 0, w, h);
     ctx.font = '11px -apple-system, Helvetica, sans-serif';
     const ph = h - M.t - M.b;
-    let ymax = 0;      // tallest visible point of the first series decides the scale
-    o.series.forEach((s, si) => { let m = 0; for (let i = 0; i < s.x.length; i++) if (s.x[i] >= P.x0 && s.x[i] <= P.x1 && s.y[i] > m) m = s.y[i]; s._vis = m; if (si === 0 || s.share) ymax = Math.max(ymax, m); });
+    let ymax = 0;
+    for (const s of o.series) {
+      for (let i = 0; i < s.x.length; i++) {
+        if (s.x[i] >= P.x0 && s.x[i] <= P.x1) ymax = Math.max(ymax, s.y[i]);
+      }
+    }
     ymax = (ymax || 1) * 1.18;
     const Y = v => M.t + ph - v / ymax * ph;
-    ctx.fillStyle = '#f6f7f9'; ctx.fillRect(M.l, M.t, w - M.l - M.r, ph);
-    ctx.strokeStyle = '#cfd4da'; ctx.lineWidth = 1; ctx.strokeRect(M.l + .5, M.t + .5, w - M.l - M.r, ph);
-    ctx.fillStyle = '#5f6b76'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+    ctx.fillStyle = '#fff'; ctx.fillRect(M.l, M.t, w - M.l - M.r, ph);
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.strokeRect(M.l + .5, M.t + .5, w - M.l - M.r, ph);
+    ctx.fillStyle = '#454545'; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     niceTicks(P.x0, P.x1, Math.max(3, Math.floor(w / 110))).forEach(v => { const x = X(v, w); ctx.fillText(String(v), x, h - M.b + 6); ctx.beginPath(); ctx.moveTo(x, h - M.b); ctx.lineTo(x, h - M.b + 4); ctx.stroke(); });
     ctx.fillText(o.xlabel, M.l + (w - M.l - M.r) / 2, h - 14);
     ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
     niceTicks(0, ymax / 1.18, 4).forEach(v => { ctx.fillText(v >= 1e4 ? v.toExponential(1) : String(v), M.l - 6, Y(v)); });
     ctx.save(); ctx.beginPath(); ctx.rect(M.l, M.t, w - M.l - M.r, ph); ctx.clip();
-    o.series.forEach((s, si) => {
-      const k = si === 0 || s.share ? 1 : (s._vis ? (ymax / 1.18) / s._vis : 1);   // other traces are scaled to fit
+    o.series.forEach(s => {
       ctx.strokeStyle = s.color; ctx.lineWidth = s.width || 1; ctx.beginPath();
-      if (s.sticks) { for (let i = 0; i < s.x.length; i++) { const v = s.x[i]; if (v < P.x0 || v > P.x1) continue; const x = X(v, w); ctx.moveTo(x, Y(0)); ctx.lineTo(x, Y(s.y[i] * k)); } }
-      else { let on = false; for (let i = 0; i < s.x.length; i++) { const x = X(s.x[i], w), y = Y(s.y[i] * k); if (on) ctx.lineTo(x, y); else { ctx.moveTo(x, y); on = true; } } }
+      if (s.sticks) { for (let i = 0; i < s.x.length; i++) { const v = s.x[i]; if (v < P.x0 || v > P.x1) continue; const x = X(v, w); ctx.moveTo(x, Y(0)); ctx.lineTo(x, Y(s.y[i])); } }
+      else { let on = false; for (let i = 0; i < s.x.length; i++) { const x = X(s.x[i], w), y = Y(s.y[i]); if (on) ctx.lineTo(x, y); else { ctx.moveTo(x, y); on = true; } } }
       ctx.stroke();
     });
     (o.vlines || []).forEach(v => { if (v.x == null) return; ctx.strokeStyle = v.color; ctx.lineWidth = 1; ctx.setLineDash(v.dash || []); ctx.beginPath(); ctx.moveTo(X(v.x, w), M.t); ctx.lineTo(X(v.x, w), M.t + ph); ctx.stroke(); ctx.setLineDash([]); });
     ctx.restore();
     // labels: marked ions first, then the tallest other peaks in view, none overlapping
-    const boxes = [], put = (x, y, text, color) => {
+    const boxes = [], put = (x, y, text, color, tri) => {
+      if (tri) y -= 8;
       const tw = ctx.measureText(text).width, bx = x - tw / 2 - 2, by = y - 13;
       if (bx < M.l || bx + tw + 4 > w - M.r || by < 2 || boxes.some(b => bx < b[0] + b[2] && bx + tw + 4 > b[0] && by < b[1] + 12 && by + 12 > b[1])) return;
       boxes.push([bx, by, tw + 4]); ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(text, x, y - 2);
+      if (tri) { ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 3.5, y); ctx.lineTo(x + 3.5, y); ctx.lineTo(x, y + 6); ctx.closePath(); ctx.stroke(); }
     };
-    (o.marks || []).filter(m => m.x >= P.x0 && m.x <= P.x1).sort((a, b) => b.y - a.y).forEach(m => put(X(m.x, w), Y(m.y), m.label, m.color));
+    (o.marks || []).filter(m => m.x >= P.x0 && m.x <= P.x1).sort((a, b) => b.y - a.y).forEach(m => put(X(m.x, w), Y(m.y), m.label, m.color, m.tri));
     if (o.labelTop) { const s = o.series[0], idx = []; for (let i = 0; i < s.x.length; i++) if (s.x[i] >= P.x0 && s.x[i] <= P.x1) idx.push(i);
-      idx.sort((a, b) => s.y[b] - s.y[a]).slice(0, 40).forEach(i => { if (boxes.length < o.labelTop + (o.marks || []).length && s.y[i] > 0.02 * ymax) put(X(s.x[i], w), Y(s.y[i]), s.x[i].toFixed(o.digits ?? 2), '#16191d'); }); }
-    if (P.drag && Math.abs(P.drag.b - P.drag.a) > 3) { ctx.fillStyle = 'rgba(11,74,143,.14)'; ctx.fillRect(Math.min(P.drag.a, P.drag.b), M.t, Math.abs(P.drag.b - P.drag.a), ph); }
+      idx.sort((a, b) => s.y[b] - s.y[a]).slice(0, 40).forEach(i => { if (boxes.length < o.labelTop + (o.marks || []).length && s.y[i] > 0.02 * ymax) put(X(s.x[i], w), Y(s.y[i]), s.x[i].toFixed(o.digits ?? 2), '#000'); }); }
+    if (P.drag && Math.abs(P.drag.b - P.drag.a) > 3) { ctx.fillStyle = 'rgba(0,0,0,.1)'; ctx.fillRect(Math.min(P.drag.a, P.drag.b), M.t, Math.abs(P.drag.b - P.drag.a), ph); }
     if (P.hover != null && !P.drag) { const s = o.series[0]; let best = -1, bd = 1e9; for (let i = 0; i < s.x.length; i++) { const d = Math.abs(X(s.x[i], w) - P.hover); if (d < bd || (o.series[0].sticks && d < 4 && s.y[i] > s.y[best])) { if (d < 4 || d < bd) { bd = Math.min(bd, d); best = i; } } }
-      if (best >= 0) { ctx.fillStyle = '#16191d'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(`${o.xname} ${s.x[best].toFixed(o.digits ?? 2)}   ${s.y[best].toExponential(2)}`, w - M.r - 4, 3); } }
-    else if (o.title) { ctx.fillStyle = '#5f6b76'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(o.title, M.l, 3); }
-    if (P.x0 > o.xlim[0] || P.x1 < o.xlim[1]) { ctx.fillStyle = '#0b4a8f'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; if (P.hover != null) ctx.fillText('double-click: full range', M.l, 3); }
+      if (best >= 0) { ctx.fillStyle = '#000'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(`${o.xname} ${s.x[best].toFixed(o.digits ?? 2)}   ${s.y[best].toExponential(2)}`, w - M.r - 4, 3); } }
+    else if (o.title) { ctx.fillStyle = '#454545'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillText(o.title, M.l, 3); }
+    if (P.x0 > o.xlim[0] || P.x1 < o.xlim[1]) { ctx.fillStyle = '#000'; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; if (P.hover != null) ctx.fillText('double-click: full range', M.l, 3); }
   };
   const px = e => e.clientX - canvas.getBoundingClientRect().left;
   canvas.onmousedown = e => { P.drag = {a: px(e), b: px(e)}; };
@@ -1096,35 +1178,35 @@ async function mountPlots(r) {
     if (!T.ok) { box.querySelector('.pnote').textContent = T.error; return; }
     PLOTS.traces[id] = T;
   }
-  const sr = S.rows.find(x => x.id === id);
-  const lineRt = sr && sr.spectrum_rt ? +sr.spectrum_rt : (r.rt_min ? +r.rt_min : null);
-  if (PLOTS.rt[id] == null) PLOTS.rt[id] = lineRt != null ? lineRt : T.tic[0][T.tic[1].indexOf(Math.max(...T.tic[1]))];
-  const series = [{x: T.tic[0], y: T.tic[1], color: '#16191d', width: 1}];
-  if (T.blank) series.push({x: T.blank[0], y: T.blank[1], color: '#9aa0a6', width: 1, share: true});
-  if (T.xic && T.xic[1].some(v => v > 0)) series.push({x: T.xic[0], y: T.xic[1], color: '#c00000', width: 1});
+  const savedRt = r.spectrum_rt_min || r.rt_min;
+  const spectrumRt = savedRt ? +savedRt : null;
+  if (PLOTS.rt[id] == null) PLOTS.rt[id] = spectrumRt != null ? spectrumRt : T.tic[0][T.tic[1].indexOf(Math.max(...T.tic[1]))];
+  const series = [{x: T.tic[0], y: T.tic[1], color: '#000', width: 1}];
+  if (T.blank) series.push({x: T.blank[0], y: T.blank[1], color: '#a0a0a0', width: 1});
   const chrom = () => makePlot($('#pChrom'), {xlim: T.rt_range, series, xlabel: 'Time (min)', xname: 'RT', digits: 2,
-    title: `TIC${T.blank ? ', blank in grey' : ''}${series.length > (T.blank ? 2 : 1) ? ', expected ions in red (own scale)' : ''}. Click a peak for its spectrum; drag to zoom.`,
-    vlines: [{x: lineRt, color: '#c00000'}, {x: PLOTS.rt[id], color: '#0b4a8f', dash: [4, 3]}],
-    onPick: rt => { PLOTS.rt[id] = rt; PLOTS.chrom.opt.vlines[1].x = rt; PLOTS.chrom.draw(); loadSpectrum(id); }});
+    title: `TIC${T.blank ? ', blank in grey' : ''}. Click a peak for its spectrum; drag to zoom.`,
+    vlines: [{x: PLOTS.rt[id], color: '#000', dash: [4, 3]}],
+    onPick: rt => { PLOTS.rt[id] = rt; PLOTS.chrom.opt.vlines[0].x = rt; PLOTS.chrom.draw(); loadSpectrum(id); }});
   PLOTS.chrom = chrom();
   box.querySelector('.pnote').textContent = '';
   loadSpectrum(id);
 }
 async function loadSpectrum(id) {
   const rt = PLOTS.rt[id];
-  const sp = await api('spectrum', {id, rt});
+  const row = S.results?.rows.find(x => x.id === id);
+  const sp = await api('spectrum', {id, rt, report_window: !!row?.spectrum_rt_min && +row.spectrum_rt_min === rt});
   if (!$('#pSpec') || S.resOpen !== id || PLOTS.rt[id] !== rt) return;
   const note = $('#plots .snote');
   if (!sp.ok) { note.textContent = sp.error; return; }
   const top = Math.max(...sp.inten, 0);
-  const marks = sp.ions.map(i => ({x: i.mz, y: sp.inten[sp.mz.indexOf(i.mz)] || 0, label: `${i.label} ${i.mz.toFixed(4)}`, color: i.main ? '#c00000' : '#1a7f37'}));
+  const marks = sp.ions.map(i => ({x: i.mz, y: sp.inten[sp.mz.indexOf(i.mz)] || 0, label: `${i.label} ${i.mz.toFixed(4)}`, color: i.main ? '#d1001f' : '#000', tri: !i.main}));
   const keep = PLOTS.spec && PLOTS.spec.id === id ? [PLOTS.spec.x0, PLOTS.spec.x1] : null;     // keep the zoom while clicking along
-  PLOTS.spec = makePlot($('#pSpec'), {xlim: sp.mz_range, series: [{x: sp.mz, y: sp.inten, color: '#16191d', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
-    marks, labelTop: 8, title: `Spectrum averaged ${sp.rt_from.toFixed(2)} to ${sp.rt_to.toFixed(2)} min. Expected ions in red, deltas in green.`});
+  PLOTS.spec = makePlot($('#pSpec'), {xlim: sp.mz_range, series: [{x: sp.mz, y: sp.inten, color: '#000', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
+    marks, labelTop: 8, title: `Spectrum averaged ${sp.rt_from.toFixed(2)} to ${sp.rt_to.toFixed(2)} min. Expected ions in red, deltas marked with a triangle.`});
   PLOTS.spec.id = id;
   if (keep) { PLOTS.spec.x0 = keep[0]; PLOTS.spec.x1 = keep[1]; PLOTS.spec.draw(); }
-  note.innerHTML = `Spectrum at <b>${sp.rt.toFixed(2)} min</b>${top ? '' : ' (empty)'}. <button class="link" id="pUse">Put the red line and the slide's spectrum here</button>`;
-  $('#pUse').onclick = () => setLine(id, sp.rt.toFixed(2));
+  note.innerHTML = `Spectrum at <b>${sp.rt.toFixed(2)} min</b>${top ? '' : ' (empty)'}. <button class="link" id="pUse">Use this spectrum on the slide</button>`;
+  $('#pUse').onclick = () => setSpectrumTime(id, sp.rt.toFixed(2));
 }
 window.addEventListener('resize', () => { if (S.tab === 'results') { PLOTS.chrom && $('#pChrom') && PLOTS.chrom.draw(); PLOTS.spec && $('#pSpec') && PLOTS.spec.draw(); } });
 
@@ -1151,7 +1233,7 @@ function renderBlocks() {
     <div class="scroll"><table id="blocksTable"><colgroup><col style="width:92px"><col style="width:62px"><col style="width:210px"><col style="width:96px"><col style="width:130px"><col style="width:92px"><col style="width:132px"><col style="width:92px"><col><col style="width:200px"><col style="width:34px"></colgroup>
       <thead><tr><th title="What you write in a sequence: one letter, (Aib), K[Biotin], Ac- / -NH2, or a delta code such as +Na">Code</th><th title="Three-letter code (residues)">Code3</th><th>Name</th><th>Kind</th>
       <th title="What the unit adds to the peptide: residue = amino acid minus H2O; tag = group minus the H it replaces; '-H2O' for a loss">Formula</th><th class="r">Mass</th>
-      <th title="Deltas only: a group name to search them together in find_deltas">Group</th><th title="Deltas only: one-letter codes it can happen on (empty = any peptide)">Residues</th>
+      <th title="Deltas only: a group name to search them together in find_deltas">Group</th><th title="Deltas only: one-letter codes it can happen on (empty = any peptide)">Residues</th><th title="Residues only: the delta its side chain carries before TFA, e.g. +tBu, +Boc, +Trt, +Pbf (empty = unprotected)" style="width:96px">Protected as</th>
       <th title="[*:1] N side, [*:2] C side, [*:3] side chain. Must agree with the formula.">SMILES</th><th>Notes</th><th></th></tr></thead>
       <tbody id="bBody"></tbody></table></div>`;
   $('#bFilter').oninput = e => { S.bFilter = e.target.value; paintBlockRows(); };
@@ -1170,10 +1252,10 @@ function paintBlockRows() {
   $('#bBody').innerHTML = idx.map(i => { const r = B.rows[i]; return `<tr data-i="${i}">
     <td>${inp(i, 'code', 'mono')}</td><td>${inp(i, 'code3')}</td><td>${inp(i, 'name')}</td>
     <td><select class="cell" data-b="kind">${KINDS.map(k => `<option ${r.kind === k ? 'selected' : ''}>${k}</option>`).join('')}${KINDS.includes(r.kind) ? '' : `<option selected>${esc(r.kind)}</option>`}</select></td>
-    <td>${inp(i, 'formula', 'mono')}</td><td class="r mono bmass" style="padding-top:7px"></td><td>${inp(i, 'group')}</td><td>${inp(i, 'residues', 'mono')}</td>
+    <td>${inp(i, 'formula', 'mono')}</td><td class="r mono bmass" style="padding-top:7px"></td><td>${inp(i, 'group')}</td><td>${inp(i, 'residues', 'mono')}</td><td>${inp(i, 'protected_as', 'mono')}</td>
     <td>${inp(i, 'smiles', 'mono')}<div class="errtext"></div></td><td>${inp(i, 'notes')}</td>
     <td><button class="link" data-del="${i}" title="Delete row" aria-label="Delete row" style="color:var(--faint);padding-top:6px">✕</button></td></tr>`; }).join('')
-    || `<tr><td colspan="11" class="note" style="padding:24px">No rows match.</td></tr>`;
+    || `<tr><td colspan="12" class="note" style="padding:24px">No rows match.</td></tr>`;
   idx.forEach(paintBlockRow);
 }
 function paintBlockRow(i) {
@@ -1248,6 +1330,7 @@ function openPaste() {
       <div class="pprev" id="pPrev"></div></div>
     <div class="pbar">
       <label title="Sequences with their ends written (Ac-…-NH2) are always linear">Topology <select id="pTop"><option${top0 === 'linear' ? ' selected' : ''}>linear</option><option${top0 === 'head-to-tail' ? ' selected' : ''}>head-to-tail</option></select></label>
+      <label title="before TFA: the samples were taken before the TFA cleavage; the masses include the side-chain protecting groups">Samples <select id="pTfa"><option value="after">after TFA</option><option value="before">before TFA</option></select></label>
       <label title="In order: first line with the first raw file. By name: the name on the line against the raw file names.">Match raw files <select id="pMatch"><option value="order">in order</option><option value="name">by name</option></select></label>
       <span class="note" id="pNote"></span><div class="grow"></div>
       <button class="btn" id="pCancel">Cancel</button><button class="btn primary" id="pAdd" disabled>Add</button>
@@ -1261,7 +1344,7 @@ function openPaste() {
     const mode = $('#pMatch', v).value, plan = planPaste(items, mode);
     const bad = items.filter(i => i.error).length, matched = plan.filter(x => x.raw).length;
     const sheet = items.some(i => i.sheet != null);
-    $('#pPrev', v).innerHTML = items.length ? `<table><thead><tr><th class="r">#</th><th>Name</th><th>Sequence</th><th class="r">M (mono)</th>${sheet ? '<th title="A mass found on the pasted line. When the sequence has no ends written, it decides between free acid, C-terminal amide and head-to-tail.">Mass on the sheet</th>' : ''}<th>Raw file</th></tr></thead><tbody>${
+    $('#pPrev', v).innerHTML = items.length ? `<table><thead><tr><th class="r">#</th><th>Name</th><th>Sequence</th><th class="r" title="Monoisotopic mass${''}; with the protecting groups when the samples are before TFA">M (mono)</th>${sheet ? '<th title="A mass found on the pasted line. When the sequence has no ends written, it decides between free acid, C-terminal amide and head-to-tail.">Mass on the sheet</th>' : ''}<th>Raw file</th></tr></thead><tbody>${
       items.map((it, k) => `<tr><td class="num" style="padding-top:4px">${k + 1}</td><td class="n">${esc(it.name)}</td><td class="s" title="${esc(it.sequence)}">${esc(it.sequence)}</td>${
         it.error ? `<td class="e" colspan="1" title="${esc(it.error)}">${esc(it.error)}</td>` : `<td class="r mono">${it.mass.toFixed(4)}</td>`}${sheet ? `<td class="${it.sheet_bad ? 'e' : it.sheet == null ? 'g' : ''}" style="white-space:nowrap">${it.sheet != null ? `${it.sheet.toFixed(4)} ${esc(it.sheet_note)}` : ''}</td>` : ''}<td class="${plan[k].raw ? '' : 'g'}">${esc(plan[k].raw || 'none')}</td></tr>`).join('')}</tbody></table>`
       : '<p class="note" style="padding:14px">The sequences appear here with their masses as you paste or type.</p>';
@@ -1269,7 +1352,7 @@ function openPaste() {
     const b = $('#pAdd', v); b.disabled = !items.length; b.textContent = items.length ? `Add ${plural(items.length, 'sequence')}` : 'Add';
   };
   const parse = async () => {
-    const my = ++seq, r = await api('parse_sequences', {text: $('#pText', v).value, topology: $('#pTop', v).value});
+    const my = ++seq, r = await api('parse_sequences', {text: $('#pText', v).value, topology: $('#pTop', v).value, tfa: $('#pTfa', v).value});
     if (my !== seq || !v.isConnected) return;
     if (!r.ok) { toast(r.error, 5000); return; }
     items = r.rows; ignored = r.ignored || 0;
@@ -1280,14 +1363,14 @@ function openPaste() {
     paint();
   };
   $('#pText', v).oninput = () => { clearTimeout(timer); timer = setTimeout(parse, 250); };
-  $('#pTop', v).onchange = parse;
+  $('#pTop', v).onchange = parse; $('#pTfa', v).onchange = parse;
   $('#pMatch', v).onchange = () => { touchedMatch = true; paint(); };
   $('#pCancel', v).onclick = close;
-  $('#pAdd', v).onclick = async () => { const mode = $('#pMatch', v).value; close(); await applyPaste(items, mode); };
+  $('#pAdd', v).onclick = async () => { const mode = $('#pMatch', v).value, tfa = $('#pTfa', v).value; close(); await applyPaste(items, mode, tfa); };
   paint();
   $('#pText', v).focus();
 }
-async function applyPaste(items, mode) {
+async function applyPaste(items, mode, tfa = 'after') {
   const plan = planPaste(items, mode), wasNew = !S.info.has_samples;
   let added = 0, filled = 0;
   items.forEach((it, k) => {
@@ -1298,7 +1381,7 @@ async function applyPaste(items, mode) {
       const fb = S.rows.findIndex(x => (x.role || 'sample') === 'blank');
       if (fb >= 0) S.rows.splice(fb, 0, r); else S.rows.push(r);
     }
-    r.sequence = it.sequence; r.topology = it.topology;
+    r.sequence = it.sequence; r.topology = it.topology; r.tfa = tfa;
     if (/^\d+$/.test(it.name || '')) {   // a row number from the sheet is the id, not the title
       if (!plan[k].row && !S.rows.some(x => x !== r && x.id === it.name)) r.id = it.name;
       if (!r.name || !plan[k].row) r.name = r.raw_file ? r.raw_file.replace(/\.[^.]+$/, '').replace(/_/g, ' ') : `Peptide ${r.id}`;
@@ -1334,6 +1417,8 @@ function renderMass() {
         <select id="mTop"><option${M.topology === 'linear' ? ' selected' : ''}>linear</option><option${M.topology === 'head-to-tail' ? ' selected' : ''}>head-to-tail</option></select>
         <label for="mBridges" title="Side-chain bridges by residue position, for every line: C11-C18 for a disulfide, K3-D7 for a lactam; &quot;disulfide&quot; pairs the only two Cys">Bridges</label>
         <input id="mBridges" value="${esc(M.bridges)}" placeholder="none, or C11-C18" spellcheck="false" autocomplete="off">
+        <label for="mTfa" title="before TFA: side chains still carry their protecting groups (Arg Pbf, Lys Boc, Ser tBu, ...), as set in Building blocks">Stage</label>
+        <select id="mTfa"><option value="after"${M.tfa === 'before' ? '' : ' selected'}>after TFA</option><option value="before"${M.tfa === 'before' ? ' selected' : ''}>before TFA (protected)</option></select>
         <label for="mZ">Charges up to</label>
         <input id="mZ" type="number" min="1" max="12" value="${+M.z || 4}" style="width:70px">
       </div>
@@ -1341,7 +1426,7 @@ function renderMass() {
     </div>
     <div class="massout" id="mOut"></div></div>`;
   const go = () => { clearTimeout(M.timer); M.timer = setTimeout(calcMass, 250); };
-  $('#mText').oninput = go; $('#mBridges').oninput = go; $('#mZ').oninput = go; $('#mTop').onchange = calcMass;
+  $('#mText').oninput = go; $('#mBridges').oninput = go; $('#mZ').oninput = go; $('#mTop').onchange = calcMass; $('#mTfa').onchange = calcMass;
   $('#mOut').addEventListener('click', e => {
     const b = e.target.closest('[data-struct]'); if (b) loadStructure(+b.dataset.struct);
     if (e.target.closest('#mCopy')) copyMassTable();
@@ -1349,10 +1434,10 @@ function renderMass() {
   calcMass();
 }
 async function calcMass() {
-  Object.assign(M, {text: $('#mText').value, topology: $('#mTop').value, bridges: $('#mBridges').value.trim(), z: Math.max(1, Math.min(12, +$('#mZ').value || 4))});
-  try { localStorage.setItem('massCalc', JSON.stringify({text: M.text, topology: M.topology, bridges: M.bridges, z: M.z})); } catch (e) {}
+  Object.assign(M, {tfa: $('#mTfa').value, text: $('#mText').value, topology: $('#mTop').value, bridges: $('#mBridges').value.trim(), z: Math.max(1, Math.min(12, +$('#mZ').value || 4))});
+  try { localStorage.setItem('massCalc', JSON.stringify({text: M.text, topology: M.topology, bridges: M.bridges, z: M.z, tfa: M.tfa})); } catch (e) {}
   const my = ++M.seq;
-  const r = M.text.trim() ? await api('mass', {text: M.text, topology: M.topology, bridges: M.bridges, max_charge: M.z}) : {ok: true, rows: []};
+  const r = M.text.trim() ? await api('mass', {text: M.text, topology: M.topology, bridges: M.bridges, max_charge: M.z, tfa: M.tfa}) : {ok: true, rows: []};
   if (my !== M.seq) return;
   M.rows = r.ok ? r.rows : []; M.error = r.ok ? '' : r.error;
   paintMass();
@@ -1371,7 +1456,7 @@ function paintMass() {
       : `<div class="mres"><div class="title"><b>${esc(x.name || 'Line ' + (i + 1))}</b><span>${esc(x.one_letter)}</span></div>
           <div><p class="three">${esc(x.three_letter)}</p>
             <dl><dt>Formula</dt><dd>${esc(x.formula)}</dd><dt>Monoisotopic mass</dt><dd>${x.mass.toFixed(4)}</dd>
-              <dt>Average mass</dt><dd>${x.average != null ? x.average.toFixed(2) : ''}</dd><dt>Residues</dt><dd>${x.residues}</dd></dl>
+              <dt>Average mass</dt><dd>${x.average != null ? x.average.toFixed(2) : ''}</dd><dt>Residues</dt><dd>${x.residues}</dd>${x.protection ? `<dt>Protecting groups</dt><dd>${esc(x.protection)}</dd>` : ''}</dl>
             <table><thead><tr><th>Ion</th><th class="r">m/z</th></tr></thead><tbody>${x.ions.map(([l, mz]) => `<tr><td>[${esc(l)}]<sup>${l.includes('H') && /\d/.test(l) ? l.match(/(\d+)H/)[1] : ''}+</sup></td><td>${mz.toFixed(4)}</td></tr>`).join('')}</tbody></table></div>
           <div class="struct" id="mStruct${i}">${M.svg[structKey(x)] ? structImg(M.svg[structKey(x)]) : `<button class="link" data-struct="${i}">Show structure</button>`}</div></div>`).join('');
 }

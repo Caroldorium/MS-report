@@ -45,7 +45,7 @@ SETTINGS = E.MASTER_DIR / "dashboard.json"
 LOCK = E.MASTER_DIR / ".dashboard-running.json"
 HPLC_EXTS = {".txt", ".csv", ".tsv", ".asc", ".arw", ".dat"}
 NOT_HPLC = {"samples.csv", "samples_old.csv", "building_blocks.csv", "summary.csv"}
-DEFAULTS = dict(ppm=5.0, max_charge=6, min_rel=1.0, min_scans=8)
+DEFAULTS = dict(ppm=5.0, max_charge=6, min_rel=1.0, min_scans=8, purity_min_mass=400.0)
 
 
 # ----------------------------------------------------------------------------
@@ -223,24 +223,30 @@ def validate_rows(folder, rows, blocks, max_z=4):
             errs["purity_rt"] = str(e).replace("purity_rt: ", "")
         pep = None
         seq = r.get("sequence", "")
+        tfa = r.get("tfa", "")
+        try:
+            E.is_before_tfa(tfa)
+        except E.UserError:
+            errs["tfa"] = "before or after"
+            tfa = ""
         if not seq.strip():
             errs["sequence"] = "no sequence"
         elif r.get("topology", "") not in E.TOPOLOGIES:
             errs["topology"] = "choose linear or head-to-tail"
             try:   # still show the mass, guessing the topology
-                pep = E.parse_sequence(seq, E.guess_topology(seq), blocks)
+                pep = E.parse_sequence(seq, E.guess_topology(seq), blocks, "", tfa)
                 info["guess"] = True
             except E.UserError:
                 pep = None
         else:
             try:
-                pep = E.parse_sequence(seq, r["topology"], blocks, r.get("bridges", ""))
+                pep = E.parse_sequence(seq, r["topology"], blocks, r.get("bridges", ""), tfa)
             except E.UserError as e:
                 msg = str(e)
                 if msg.startswith("bridges: "):
                     errs["bridges"] = msg[len("bridges: "):]
                     try:   # still show the mass, without the bridge
-                        pep = E.parse_sequence(seq, r["topology"], blocks)
+                        pep = E.parse_sequence(seq, r["topology"], blocks, "", tfa)
                         info["guess"] = True
                     except E.UserError:
                         pep = None
@@ -249,7 +255,7 @@ def validate_rows(folder, rows, blocks, max_z=4):
                          or "written as cyclo" in msg else "sequence"] = msg
         if pep is not None:
             info.update(residues=len(pep.units), formula=E.hill(pep.formula), mass=round(pep.mass, 4),
-                        one_letter=E.one_letter(pep))
+                        one_letter=E.one_letter(pep), protection=E.protection_text(pep))
             ions = E.make_species(pep, "none", blocks, (0, 0), max_z)[0].ions
             info["ions"] = [[i.label, round(i.mz, 4)] for i in ions if i.z >= 2] or \
                            [[i.label, round(i.mz, 4)] for i in ions]
@@ -377,13 +383,36 @@ def fit_sheet_mass(d, seq, top, blocks, bridges, numbers):
     d.update(sheet=near, sheet_note=f"differs by {near - d['pep'].mass:+.3f}", sheet_bad=True)
 
 
+def unfold_fasta(lines):
+    """FASTA text (a '>name' line, then the sequence over one or more lines) -> 'name<TAB>sequence'
+    lines. Text without a '>' line comes back unchanged."""
+    if not any(l.lstrip().startswith(">") for l in lines):
+        return lines
+    out, name, parts = [], None, []
+    def flush():
+        if parts:
+            seq = "".join(parts).rstrip("*")
+            out.append(f"{name}\t{seq}" if name else seq)
+    for l in lines:
+        l = l.strip()
+        if l.startswith(">"):
+            flush()
+            words = l[1:].split()
+            name, parts = (words[0] if words else ""), []
+        elif l:
+            parts.append(l.replace(" ", ""))
+    flush()
+    return out
+
+
 def parse_lines(a, blocks):
     """Lines of pasted text -> [dict(name, sequence, topology, pep | error)]. Lines that hold no
     sequence at all (a header row copied along) are left out and counted in 'ignored'."""
     default = a.get("topology") if a.get("topology") in E.TOPOLOGIES else "linear"
     bridges = (a.get("bridges") or "").strip()
+    before = E.is_before_tfa(a.get("tfa", ""))
     out, ignored = [], 0
-    for line in (a.get("text") or "").replace("\r", "").split("\n"):
+    for line in unfold_fasta((a.get("text") or "").replace("\r", "").split("\n")):
         got = split_line(line, blocks)
         if got is None:
             continue
@@ -400,7 +429,10 @@ def parse_lines(a, blocks):
         if "pep" in d:
             if from_cells:
                 d["sequence"] = E.read_sequence(seq, blocks)[0]
-            fit_sheet_mass(d, d["sequence"], top, blocks, bridges, numbers)
+            fit_sheet_mass(d, d["sequence"], top, blocks, bridges, numbers)   # the sheet's mass is the deprotected peptide
+            if before:
+                d["pep"] = E.parse_sequence(d["sequence"], d["topology"], blocks, bridges, "before")
+                d["protection"] = E.protection_text(d["pep"])
         out.append(d)
     a["_ignored"] = ignored
     return out
@@ -420,7 +452,7 @@ def api_parse_sequences(a):
 def api_mass(a):
     blocks = blocks_any(a)
     max_z = max(1, min(12, int(a.get("max_charge") or 4)))
-    from rdkit.Chem import Descriptors
+    from rdkit import Chem
     rows = []
     for d in parse_lines(a, blocks)[:500]:
         pep = d.pop("pep", None)
@@ -430,7 +462,8 @@ def api_mass(a):
                      one_letter=E.one_letter(pep), three_letter=E.three_letter(pep, blocks),
                      ions=[[i.label, round(i.mz, 4)] for i in ions])
             try:
-                d["average"] = round(Descriptors.MolWt(E.build_molecule(pep, blocks)), 2)
+                table = Chem.GetPeriodicTable()
+                d["average"] = round(sum(n * table.GetAtomicWeight(e) for e, n in pep.formula.items()), 2)
             except Exception:
                 d["average"] = None
         rows.append(d)
@@ -460,8 +493,10 @@ def api_deltas(a):
              for b in blocks.values() if b.kind in ("shift", "adduct") and not b.group]
     builtin = [dict(name="linear", text="uncyclised precursor (+H2O), head-to-tail only"),
                dict(name="unbridged", text="bridge not formed: reduced disulfide (+2H), open lactam (+H2O)"),
-               dict(name="deletions", text="each residue missing once"),
-               dict(name="insertions", text="each residue present twice"),
+               dict(name="deprotected", text="before TFA only: one protecting group lost, fully deprotected"),
+               dict(name="partial_protection", text="variable protecting groups on the intact sequence and single deletions"),
+               dict(name="deletions", text="one or two missing residues, including open acid/amide alternatives"),
+               dict(name="insertions", text="one or two extra residues"),
                dict(name="dimer", text="2M, odd charge states")]
     return dict(auto=list(E.AUTO_GROUPS), builtin=builtin, groups=groups, loose=loose)
 
@@ -500,7 +535,8 @@ def api_run(a):
         s = {k: a.get(k, v) for k, v in DEFAULTS.items()}
         cmd = [sys.executable, "-u", str(ENGINE), "run", "--folder", str(folder),
                "--ppm", str(float(s["ppm"])), "--max-charge", str(int(s["max_charge"])),
-               "--min-rel", str(float(s["min_rel"])), "--min-scans", str(int(s["min_scans"]))]
+               "--min-rel", str(float(s["min_rel"])), "--min-scans", str(int(s["min_scans"])),
+               "--purity-min-mass", str(float(s["purity_min_mass"]))]
         if a.get("only") and ids:
             cmd += ["--only", ",".join(ids)]
         env = dict(os.environ, PYTHONUNBUFFERED="1", MS_REPORT_HOME=str(E.MASTER_DIR))
@@ -579,7 +615,17 @@ def api_results(a):
         if mp.exists():
             with open(mp, newline="") as f:
                 r["_main_peaks"] = list(csv.DictReader(f))
+        r["_ms_purity"] = []
+        pu = out / "data" / f"{sid}_ms_purity.csv"
+        if pu.exists():
+            with open(pu, newline="") as f:
+                r["_ms_purity"] = list(csv.DictReader(f))
         r["_mz_table"] = []
+        evidence = out / "data" / f"{sid}_delta_evidence.csv"
+        r["_deltas"] = []
+        if evidence.exists() and "spectrum_source" in r:
+            with evidence.open(newline="") as f:
+                r["_deltas"] = list(csv.DictReader(f))
         mt = out / "data" / f"{sid}_mz_table.csv"
         if mt.exists():
             with open(mt, newline="") as f:
@@ -587,7 +633,7 @@ def api_results(a):
     pdfs = sorted(out.glob("MS_report_notebook*.pdf"), key=lambda p: p.stat().st_mtime, reverse=True)
     return dict(rows=rows, pptx=str(decks[0]) if decks else None, pdf=str(pdfs[0]) if pdfs else None,
                 made=datetime.fromtimestamp(sp.stat().st_mtime).strftime("%d %b %Y, %H:%M"),
-                out=str(out), summary=str(sp))
+                out=str(out), summary=str(sp), revision=str(sp.stat().st_mtime_ns))
 
 
 # ----------------------------------------------------------------------------
@@ -637,14 +683,6 @@ def api_trace(a):
     run = cached_run(folder, r["raw_file"])
     data = folder / E.OUT_DIR_NAME / "data"
     safe = re.sub(r"[^\w.-]+", "_", sid)
-    xic = None
-    tp = data / f"{safe}_tic.csv"
-    if tp.exists():
-        with open(tp, newline="") as f:
-            rows = list(csv.DictReader(f))
-        if rows and "xic_expected_ions" in rows[0]:
-            import numpy as np
-            xic = thin(np.array([float(x["rt_min"]) for x in rows]), np.array([float(x["xic_expected_ions"]) for x in rows]))
     blank = None
     bp = data / f"{safe}_blank_tic.csv"
     if bp.exists():
@@ -652,7 +690,7 @@ def api_trace(a):
         with open(bp, newline="") as f:
             rows = list(csv.DictReader(f))
         blank = thin(np.array([float(x["rt_min"]) for x in rows]), np.array([float(x["tic"]) for x in rows]))
-    return dict(tic=thin(run.rt, run.tic), xic=xic, blank=blank, raw=r["raw_file"],
+    return dict(tic=thin(run.rt, run.tic), blank=blank, raw=r["raw_file"],
                 rt_range=[float(run.rt[0]), float(run.rt[-1])])
 
 
@@ -663,17 +701,40 @@ def api_spectrum(a):
     run = cached_run(folder, r["raw_file"])
     k = int(np.argmin(np.abs(run.rt - float(a.get("rt", 0)))))
     lo, hi = max(0, k - 3), min(len(run.rt) - 1, k + 3)
-    smz, sint = E.averaged_spectrum(run, lo, hi)
+    summary = folder / E.OUT_DIR_NAME / "summary.csv"
+    sample = {}
+    if summary.exists():
+        with summary.open(newline="") as f:
+            sample = next((s for s in csv.DictReader(f) if s["id"] == r["id"]), {})
+    if a.get("report_window") and sample.get("spectrum_from_min") and sample.get("spectrum_to_min"):
+        lo = int(np.argmin(abs(run.rt - float(sample["spectrum_from_min"]))))
+        hi = int(np.argmin(abs(run.rt - float(sample["spectrum_to_min"]))))
+    ppm = float(sample.get("search_ppm") or 5)
+    max_charge = int(sample.get("search_max_charge") or 6)
+    smz, sint = E.averaged_spectrum(run, lo, hi, max(ppm, 5))
     if len(smz) > 5000:
         keep = np.sort(np.argsort(sint)[-5000:])
         smz, sint = smz[keep], sint[keep]
     ions = []
     try:
-        blocks = blocks_any(a)
-        pep = E.parse_sequence(r["sequence"], r["topology"], blocks, r.get("bridges", ""))
-        for sp in E.make_species(pep, r.get("find_deltas", ""), blocks, (run.scan_lo, run.scan_hi), 6):
+        saved_blocks = folder / E.OUT_DIR_NAME / "building_blocks_used.csv"
+        blocks = E.load_blocks(saved_blocks) if saved_blocks.exists() else blocks_any(a)
+        safe = re.sub(r"[^\w.-]+", "_", r["id"])
+        evidence_file = folder / E.OUT_DIR_NAME / "data" / f"{safe}_delta_evidence.csv"
+        supported = None
+        if evidence_file.exists():
+            with evidence_file.open(newline="") as f:
+                supported = {x["explanations"]: x for x in csv.DictReader(f)
+                             if float(x["from_min"]) - 0.0001 <= run.rt[k] <= float(x["to_min"]) + 0.0001}
+        pep = E.parse_sequence(r["sequence"], r["topology"], blocks, r.get("bridges", ""), r.get("tfa", ""))
+        for sp in E.make_species(pep, r.get("find_deltas", ""), blocks, (run.scan_lo, run.scan_hi), max_charge):
+            if sp.name != "main" and supported is not None and sp.name not in supported:
+                continue
             for ion in sp.ions:
-                j = E.match_in_spectrum(smz, sint, ion, 5.0) if len(smz) else None
+                if (sp.name != "main" and supported is not None and
+                        not any(t.startswith(f"{ion.z}+ ") for t in supported[sp.name]["ions"].split(", "))):
+                    continue
+                j = E.match_in_spectrum(smz, sint, ion, ppm) if len(smz) else None
                 if j is not None:
                     name = ion.label if sp.name == "main" or sp.carrier else f"{sp.name} {ion.label}"
                     ions.append(dict(mz=round(float(smz[j]), 4), calc=round(ion.mz, 4), label=name, main=sp.name == "main"))
@@ -687,7 +748,7 @@ def api_spectrum(a):
 # ----------------------------------------------------------------------------
 # building blocks
 # ----------------------------------------------------------------------------
-BLOCK_COLUMNS = ["code", "code3", "name", "kind", "formula", "smiles", "group", "residues", "notes"]
+BLOCK_COLUMNS = ["code", "code3", "name", "kind", "formula", "smiles", "group", "residues", "notes", "protected_as"]
 
 
 def api_blocks(a):
@@ -728,6 +789,8 @@ def block_info(r):
             errs["smiles"] = msg
     elif not smi and kind in ("residue", "n_cap", "c_cap", "tag"):
         errs["smiles"] = "needs a smiles"
+    if (r.get("protected_as") or "").strip() and kind != "residue":
+        errs["protected_as"] = "only residues"
     g = (r.get("group") or "").strip()
     if g and kind not in ("shift", "adduct"):
         errs["group"] = "only shift/adduct rows have a group"

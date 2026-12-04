@@ -1,7 +1,7 @@
 #!/bin/bash
 # Rebuild "MS Report.app" and "MS Report for Mac.zip" from the files in Script/.
 # Run after changing make_ms_report.py, building_blocks.csv or anything in app_source/:
-#   bash ~/Downloads/MSdata/Script/app_source/build_app.sh
+#   bash app_source/build_app.sh     (from the Script folder)
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(dirname "$SRC")"
