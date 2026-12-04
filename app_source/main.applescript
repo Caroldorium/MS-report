@@ -1,7 +1,7 @@
 -- MS Report.app: installs the tools once, then opens the MS Report window (dashboard.py).
 -- All the work is done by msreport.sh inside the app; this file only shows the install dialogs.
 -- A folder dropped on the app icon opens in the window; so does a folder, .raw or .sld opened with
--- Finder's Open With (file types: document_types.plist). A file opens the folder it is in.
+-- Finder's Open With or a double-click (file types: document_types.plist). A run file opens in Quick view.
 
 property appTitle : "MS Report"
 

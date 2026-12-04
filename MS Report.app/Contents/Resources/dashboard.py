@@ -8,6 +8,7 @@
     uv run dashboard.py                 # opens the window
     uv run dashboard.py --browser       # same page in the default web browser instead
     uv run dashboard.py --folder PATH   # start in this data folder
+    uv run dashboard.py --open PATH     # a folder, or a .raw/.mzML/.sld file to show in Quick view
 
 The page is served on 127.0.0.1 only and every request must carry a random token.
 Reports are made by running make_ms_report.py as a separate process, so the dashboard
@@ -746,6 +747,102 @@ def api_spectrum(a):
 
 
 # ----------------------------------------------------------------------------
+# quick view: one run straight from its file, no sample sheet and no report needed
+# ----------------------------------------------------------------------------
+VIEW_LOCK = threading.Lock()
+
+
+def view_cache(folder):
+    """Where a run read for the quick view is kept: the report's own cache, so that the report reuses
+    it, or the app's folder when the data folder cannot be written (a read-only share)."""
+    cache = folder / E.OUT_DIR_NAME / "cache"
+    if cache.is_dir() or os.access(folder, os.W_OK):
+        return cache
+    import hashlib
+    return E.MASTER_DIR / "quick_view_cache" / hashlib.sha1(str(folder).encode()).hexdigest()[:12]
+
+
+def view_run(folder, name):
+    """The run of one .raw/.mzML file of the folder, converted now if it never was."""
+    if name not in folder_files(folder)["raw_files"]:
+        raise E.UserError(f"{name} is not a .raw or .mzML file of this folder")
+    cache = view_cache(folder)
+    npz = cache / (Path(name).stem + ".npz")
+    with VIEW_LOCK:        # one conversion at a time; a second request for the same run waits for the first
+        key = (str(npz), mtime(npz))
+        if key in RUNS and key[1] is not None and key[1] >= (folder / name).stat().st_mtime:
+            return RUNS[key]
+        with contextlib.redirect_stdout(io.StringIO()):
+            run = E.load_run(folder / name, cache)
+        while len(RUNS) >= 3:
+            RUNS.pop(next(iter(RUNS)))
+        RUNS[(str(npz), mtime(npz))] = run
+        return run
+
+
+def sheet_row(folder, name):
+    """The row of samples.csv that uses this file, if there is one."""
+    try:
+        return next((r for r in read_rows(folder)[1] if r.get("raw_file") == name), None)
+    except Exception:
+        return None
+
+
+def api_view_trace(a):
+    import numpy as np
+    folder = as_folder(a.get("folder"))
+    name = str(a.get("file", ""))
+    run = view_run(folder, name)
+    t = E.smooth(run.tic)
+    a, b = E.spray_window(run)                  # first spectrum: the biggest peak while the spray is on,
+    inside = (run.rt >= run.rt[a] + 0.3) & (run.rt <= run.rt[b] - 0.2)      # not the injection front or the end
+    k = int(np.argmax(np.where(inside, t, -1))) if inside.any() else int(np.argmax(t))
+    row = sheet_row(folder, name) or {}
+    return dict(file=name, tic=thin(run.rt, run.tic), rt_range=[float(run.rt[0]), float(run.rt[-1])],
+                scans=len(run.rt), scan_filter=run.filter, apex=float(run.rt[k]),
+                sample=dict(id=row.get("id", ""), name=row.get("name", ""), sequence=row.get("sequence", ""),
+                            blank=row.get("role", "") == "blank"))
+
+
+def api_view_spectrum(a):
+    import numpy as np
+    folder = as_folder(a.get("folder"))
+    name = str(a.get("file", ""))
+    run = view_run(folder, name)
+    k = int(np.argmin(np.abs(run.rt - float(a.get("rt", 0)))))
+    lo, hi = max(0, k - 3), min(len(run.rt) - 1, k + 3)
+    smz, sint = E.averaged_spectrum(run, lo, hi, 5.0)
+    peaks, seen = [], set()        # charge and mass of the strongest isotope clusters
+    for j in (np.argsort(sint)[::-1][:40] if len(sint) else []):
+        if len(peaks) >= 10 or sint[j] < 0.02 * sint.max():
+            break
+        c = E.cluster_mass(smz, sint, int(j))
+        if c and round(c[2], 3) not in seen:
+            seen.add(round(c[2], 3))
+            peaks.append(dict(mz=round(c[2], 4), z=int(c[1]), mass=round(c[0], 4), inten=float(f"{c[3]:.4g}")))
+    ions, row = [], sheet_row(folder, name) or {}
+    if row.get("sequence") and row.get("role", "") != "blank":
+        try:
+            pep = E.parse_sequence(row["sequence"], row.get("topology", ""), blocks_for(folder)[1],
+                                   row.get("bridges", ""), row.get("tfa", ""))
+            main = E.make_species(pep, "none", blocks_for(folder)[1], (run.scan_lo, run.scan_hi), 6)[0]
+            for ion in main.ions:
+                j = E.match_in_spectrum(smz, sint, ion, 5.0) if len(smz) else None
+                if j is not None:
+                    ions.append(dict(mz=round(float(smz[j]), 4), calc=round(ion.mz, 4), label=ion.label,
+                                     inten=float(f"{sint[j]:.4g}")))
+        except E.UserError:
+            pass
+    if len(smz) > 5000:
+        keep = np.sort(np.argsort(sint)[-5000:])
+        smz, sint = smz[keep], sint[keep]
+    return dict(file=name, mz=[round(float(v), 4) for v in smz], inten=[float(f"{v:.4g}") for v in sint],
+                peaks=peaks, ions=ions, has_sequence=bool(row.get("sequence")),
+                rt=float(run.rt[k]), rt_from=float(run.rt[lo]), rt_to=float(run.rt[hi]),
+                mz_range=[run.scan_lo, min(run.scan_hi, 1e6)])
+
+
+# ----------------------------------------------------------------------------
 # building blocks
 # ----------------------------------------------------------------------------
 BLOCK_COLUMNS = ["code", "code3", "name", "kind", "formula", "smiles", "group", "residues", "notes", "protected_as"]
@@ -907,12 +1004,21 @@ def api_focus(a):
     return {}
 
 
+def split_target(path):
+    """(folder, view) of a folder or file given to the app. A run file opens in the quick view;
+    an Xcalibur sequence (.sld) opens the quick view on the first run of its folder ('*')."""
+    p = Path(os.path.abspath(Path(path).expanduser()))     # not resolve(): a linked file stays in its folder
+    if p.is_dir():
+        return p, ""
+    suffix = p.suffix.lower()
+    return p.parent, p.name if suffix in (".raw", ".mzml") else "*" if suffix == ".sld" else ""
+
+
 def show_folder(path):
-    """Open a dropped folder (or the folder of a dropped file) in the window."""
-    p = Path(path).expanduser()
-    folder = p if p.is_dir() else p.parent
+    """Open a dropped or double-clicked folder or file in the window."""
+    folder, view = split_target(path)
     if WINDOW is not None and folder.is_dir():
-        WINDOW.evaluate_js(f"dropFolder({json.dumps(str(folder))})")
+        WINDOW.evaluate_js(f"dropFolder({json.dumps(str(folder))}, {json.dumps(view)})")
 
 
 def bind_drop():
@@ -1050,7 +1156,7 @@ def already_running(folder=None):
         return False
     import urllib.request
     try:
-        body = json.dumps({"open": str(Path(folder).expanduser().resolve())} if folder else {}).encode()
+        body = json.dumps({"open": os.path.abspath(Path(folder).expanduser())} if folder else {}).encode()
         req = urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/focus", data=body,
                                      headers={"X-Token": info["token"], "Content-Type": "application/json"})
         urllib.request.urlopen(req, timeout=2).read()
@@ -1065,9 +1171,11 @@ def main():
     ap.add_argument("--browser", action="store_true", help="open in the web browser instead of a window")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--folder")
+    ap.add_argument("--open", dest="target", help="a folder, or a .raw/.mzML/.sld file to show in the quick view")
     ap.add_argument("--no-open", action="store_true", help="only serve (for testing)")
     args = ap.parse_args()
-    if not args.no_open and already_running(args.folder):
+    target = args.target or args.folder
+    if not args.no_open and already_running(target):
         print("MS Report is already open.")
         return
     token = secrets.token_urlsafe(24)
@@ -1075,8 +1183,10 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     Handler.port = srv.server_address[1]
     url = f"http://127.0.0.1:{Handler.port}/?t={token}"
-    if args.folder:
-        url += "&folder=" + __import__("urllib.parse").parse.quote(str(Path(args.folder).expanduser().resolve()))
+    if target:
+        from urllib.parse import quote
+        folder, view = split_target(target)
+        url += "&folder=" + quote(str(folder.resolve())) + ("&view=" + quote(view) if view else "")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=check_update, daemon=True).start()
     try:

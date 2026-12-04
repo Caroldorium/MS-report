@@ -215,7 +215,23 @@ tr.clickable { cursor: pointer; }
 
 /* tabs that need a folder; Start only shows without one */
 nav.nofolder button[data-tab=samples], nav.nofolder button[data-tab=run], nav.nofolder button[data-tab=results],
+nav.nofolder button[data-tab=view],
 nav.nofolder button[data-tab=blocks], nav:not(.nofolder) button[data-tab=home] { display: none; }
+
+/* quick view */
+.qv { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(170px, 250px) 1fr; }
+.qvlist { border-right: 1px solid var(--rule); overflow: auto; padding: 16px 0 12px; min-height: 0; }
+.qvlist h3 { font-size: 12px; font-weight: 650; margin: 0 16px 8px; text-transform: uppercase; letter-spacing: .08em; }
+.qvlist button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--rule); background: none;
+  padding: 7px 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qvlist button:hover { background: var(--hover); }
+.qvlist button.blank { color: var(--faint); }
+.qvlist button.on, .qvlist button.on:hover { background: #000; color: #fff; }
+.qvmain { padding: 14px 20px 16px; overflow: auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.qvhead { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
+.qvhead b { font-size: 15px; font-weight: 650; }
+.qvmain canvas { width: 100%; height: 34vh; min-height: 190px; display: block; cursor: crosshair; flex: none; }
+.qvmain p { margin: 4px 0 10px; min-height: 17px; }
 
 /* mass calculator */
 .masspage { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(300px, 400px) 1fr; }
@@ -307,6 +323,7 @@ body.dropping::after { content: 'Drop the data folder to open it'; position: fix
     <button data-tab="samples">Samples<span class="count" id="tabSamplesCount"></span><span id="dirtyDot"></span></button>
     <button data-tab="run">Run</button>
     <button data-tab="results">Results<span class="count" id="tabResultsCount"></span></button>
+    <button data-tab="view">Quick view</button>
     <button data-tab="mass">Mass calculator</button>
     <button data-tab="blocks">Building blocks</button>
     <button data-tab="help">Help</button>
@@ -317,6 +334,7 @@ body.dropping::after { content: 'Drop the data folder to open it'; position: fix
   <section class="page" id="page-samples"></section>
   <section class="page" id="page-run"></section>
   <section class="page" id="page-results"></section>
+  <section class="page" id="page-view"></section>
   <section class="page" id="page-mass"></section>
   <section class="page" id="page-blocks"></section>
   <section class="page" id="page-help"></section>
@@ -369,6 +387,7 @@ function setTab(t) {
   if (t === 'samples' && $('#samplesTable')) renderTable();
   if (t === 'run') renderRun();
   if (t === 'results') loadResults();
+  if (t === 'view') renderView();
   if (t === 'blocks' && !S.blocks) loadBlocks();
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setTab(b.dataset.tab); });
@@ -415,10 +434,10 @@ async function chooseFolder() {
   const r = await api('choose_folder', {start: S.folder ? S.info.parent : ''});
   if (r.ok && r.folder) openFolder(r.folder);
 }
-async function dropFolder(path) {    // called by the app when a folder is dropped on the window or its icon
+async function dropFolder(path, view) {    // called by the app: a folder or file dropped on the window or icon, or opened from Finder
   document.body.classList.remove('dropping');
   if (S.dirty && !(await confirmLeave())) return;
-  openFolder(path);
+  openFolder(path, view);
 }
 let dragDepth = 0;
 window.addEventListener('dragenter', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { dragDepth++; document.body.classList.add('dropping'); } });
@@ -430,14 +449,16 @@ async function confirmLeave() {
   if (v === 'save') return await saveSamples();
   return v === 'discard';
 }
-async function openFolder(path) {
+async function openFolder(path, view) {   // view: a run file to show in Quick view, or '*' for the first run
   const r = await api('open_folder', {folder: path});
   if (!r.ok) { showError(r.error); return; }
+  if (r.folder !== S.folder) { QV.traces = {}; QV.rt = {}; QV.file = null; QV.zoom = null; }
   S.folder = r.folder; S.info = r; S.blocks = null; S.results = null; S.resOpen = null;
   setRows(r.rows, r.extra_columns, r.samples_mtime);
   history.replaceState(null, '', `/?t=${encodeURIComponent(TOKEN)}&folder=${encodeURIComponent(r.folder)}`);
   renderHeader();
-  setTab(r.has_samples ? (S.tab === 'help' || S.tab === 'blocks' ? S.tab : 'samples') : 'samples');
+  if (view && r.raw_files.length) { if (r.raw_files.includes(view)) QV.file = view; S.tab = 'view'; }
+  setTab(S.tab === 'view' ? 'view' : r.has_samples ? (S.tab === 'help' || S.tab === 'blocks' ? S.tab : 'samples') : 'samples');
   renderSamples();
   validate();
   if (r.has_results) loadResults(true);
@@ -1482,6 +1503,85 @@ async function copyMassTable() {
 }
 
 /* ------------------------------------------------------------------ help */
+/* ------------------------------------------------------------------ quick view */
+const QV = {file: null, traces: {}, rt: {}, zoom: null, chrom: null, spec: null};
+const stem = f => f.replace(/\.(raw|mzml)$/i, '');
+function renderView() {
+  const P = $('#page-view'), files = S.info ? S.info.raw_files : [];
+  if (!files.length) {
+    P.dataset.folder = '';
+    P.innerHTML = '<div class="center"><div class="card"><h1>No runs here</h1><p>This folder has no .raw or .mzML files.</p></div></div>';
+    return;
+  }
+  if (!files.includes(QV.file)) QV.file = files.find(f => !S.info.blank_guess.includes(f)) || files[0];
+  if (P.dataset.folder !== S.folder || !$('#qChrom')) {
+    P.dataset.folder = S.folder;
+    P.innerHTML = `<div class="qv"><div class="qvlist"><h3>${plural(files.length, 'run')}</h3>
+      ${files.map(f => `<button data-file="${esc(f)}" class="${S.info.blank_guess.includes(f) ? 'blank' : ''}" title="${esc(f)}">${esc(stem(f))}</button>`).join('')}</div>
+      <div class="qvmain"><div class="qvhead"><b id="qName"></b><span class="note" id="qInfo"></span></div>
+      <canvas id="qChrom"></canvas><p class="note" id="qNote"></p>
+      <canvas id="qSpec"></canvas><p class="note" id="qSNote"></p></div></div>`;
+    $('.qvlist', P).onclick = e => { const b = e.target.closest('button'); if (b) showRun(b.dataset.file); };
+  }
+  showRun(QV.file);
+}
+async function showRun(file) {
+  QV.file = file; QV.zoom = null;
+  $$('.qvlist button').forEach(b => { b.classList.toggle('on', b.dataset.file === file); if (b.dataset.file === file) b.scrollIntoView({block: 'nearest'}); });
+  $('#qName').textContent = stem(file);
+  let T = QV.traces[file];
+  if (!T) {
+    $('#qInfo').textContent = ''; $('#qSNote').textContent = '';
+    $('#qNote').textContent = 'Reading the run… The first time takes a few seconds; after that it opens at once.';
+    for (const id of ['qChrom', 'qSpec']) { const c = $('#' + id); c.getContext('2d').clearRect(0, 0, c.width, c.height); }
+    T = await api('view_trace', {file});
+    if (QV.file !== file || !$('#qChrom')) return;
+    if (!T.ok) { $('#qNote').textContent = T.error; return; }
+    QV.traces[file] = T;
+  }
+  const sm = T.sample, who = sm.id ? `Sample ${sm.id}${sm.name ? ': ' + sm.name : ''}${sm.blank ? ' (blank)' : ''}` : 'Not in the sample sheet';
+  $('#qInfo').textContent = `${who}  ·  ${T.scans} scans, ${T.rt_range[0].toFixed(2)} to ${T.rt_range[1].toFixed(2)} min${T.scan_filter ? '  ·  ' + T.scan_filter : ''}`;
+  if (QV.rt[file] == null) QV.rt[file] = T.apex;
+  const [tx, ty] = T.tic, tmax = Math.max(...ty), tops = [];       // retention times on the peak tops
+  for (let i = 0; i < tx.length; i++) {
+    if (ty[i] < 0.02 * tmax) continue;
+    let top = true;
+    for (let j = Math.max(0, i - 12); j <= Math.min(tx.length - 1, i + 12) && top; j++) if (ty[j] > ty[i] || (ty[j] === ty[i] && j < i)) top = false;
+    if (top) tops.push({x: tx[i], y: ty[i], label: tx[i].toFixed(2), color: '#000'});
+  }
+  QV.chrom = makePlot($('#qChrom'), {xlim: T.rt_range, series: [{x: tx, y: ty, color: '#000', width: 1}], xlabel: 'Time (min)', xname: 'RT', digits: 2,
+    marks: tops, title: 'Total ion chromatogram. Click a peak for its spectrum; drag to zoom.',
+    vlines: [{x: QV.rt[file], color: '#000', dash: [4, 3]}],
+    onPick: rt => { QV.rt[file] = rt; QV.chrom.opt.vlines[0].x = rt; QV.chrom.draw(); showRunSpectrum(file); }});
+  $('#qNote').textContent = '';
+  showRunSpectrum(file);
+}
+async function showRunSpectrum(file) {
+  const rt = QV.rt[file];
+  const sp = await api('view_spectrum', {file, rt});
+  if (QV.file !== file || QV.rt[file] !== rt || !$('#qSpec')) return;
+  if (!sp.ok) { $('#qSNote').textContent = sp.error; return; }
+  QV.rt[file] = sp.rt; QV.chrom.opt.vlines[0].x = sp.rt; QV.chrom.draw();
+  const expected = new Set(sp.ions.map(i => i.mz));
+  const marks = sp.ions.map(i => ({x: i.mz, y: i.inten, label: `${i.label} ${i.mz.toFixed(4)}`, color: '#d1001f'}))
+    .concat(sp.peaks.filter(k => !expected.has(k.mz)).map(k => ({x: k.mz, y: k.inten, label: `${k.mz.toFixed(4)} (${k.z}+)`, color: '#000'})));
+  const keep = QV.spec && QV.zoom ? [QV.spec.x0, QV.spec.x1] : null;     // keep the zoom while clicking along one run
+  QV.spec = makePlot($('#qSpec'), {xlim: sp.mz_range, series: [{x: sp.mz, y: sp.inten, color: '#000', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
+    marks, labelTop: 6, title: `Spectrum averaged ${sp.rt_from.toFixed(2)} to ${sp.rt_to.toFixed(2)} min. Charge in brackets${sp.ions.length ? '; expected ions in red' : ''}.`});
+  if (keep) { QV.spec.x0 = keep[0]; QV.spec.x1 = keep[1]; QV.spec.draw(); }
+  QV.zoom = file;
+  const top = sp.peaks[0];
+  $('#qSNote').innerHTML = `Spectrum at <b>${sp.rt.toFixed(2)} min</b>.` + (sp.mz.length ? '' : ' Nothing in this scan range.')
+    + (top ? ` Strongest ion: m/z ${top.mz.toFixed(4)}, ${top.z}+, mass ${top.mass.toFixed(3)}.` : '')
+    + (sp.has_sequence && !sp.ions.length ? ' None of the expected ions of this sample here.' : '');
+}
+document.addEventListener('keydown', e => {      // up and down go through the runs
+  if (S.tab !== 'view' || !S.folder || !['ArrowUp', 'ArrowDown'].includes(e.key) || e.target.closest('input, textarea, select') || $('#pop')) return;
+  const files = S.info.raw_files, i = files.indexOf(QV.file) + (e.key === 'ArrowDown' ? 1 : -1);
+  if (i >= 0 && i < files.length) { e.preventDefault(); showRun(files[i]); }
+});
+window.addEventListener('resize', () => { if (S.tab === 'view' && $('#qChrom')) { QV.chrom && QV.chrom.draw(); QV.spec && QV.spec.draw(); } });
+
 function renderHelp() {
   const P = $('#page-help');
   if (!$('iframe', P)) P.innerHTML = `<iframe src="/manual?t=${encodeURIComponent(TOKEN)}" title="MS Report manual"></iframe>`;
@@ -1491,8 +1591,8 @@ window.addEventListener('beforeunload', e => { if (S.dirty || S.bDirty) { e.prev
 /* ------------------------------------------------------------------ start */
 (async function start() {
   S.state = await api('state');
-  const f = new URLSearchParams(location.search).get('folder');
-  if (f) await openFolder(f); else { renderHeader(); renderHome(); }
+  const q = new URLSearchParams(location.search), f = q.get('folder');
+  if (f) await openFolder(f, q.get('view') || ''); else { renderHeader(); renderHome(); }
   setTimeout(async () => {     // a newer version on GitHub?
     const u = await api('update', {folder: undefined});
     if (u.ok && u.newer) { const b = $('#updateNote'); b.textContent = `Version ${u.latest} is available`; b.title = `You have ${u.current}. Click to open the download page.`; b.classList.remove('hidden'); b.onclick = () => api('open_update', {folder: undefined}); }

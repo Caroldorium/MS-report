@@ -188,7 +188,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 REPO = "Caroldorium/MS-report"       # where new versions and the issue tracker live
 
 
@@ -1366,7 +1366,9 @@ def load_run(path, cache_dir):
         mzml_path = path
     print(f"    reading {mzml_path.name} ...")
     rts, tics, mzs, ints, lo, hi, filt = [], [], [], [], [], [], ""
-    for sp in mzml.MzML(str(mzml_path)):
+    # use_index=False: read front to back. With the byte index, each spectrum costs more than the
+    # one before it (500 spectra in 5 s, 2,000 in 90 s, a 14 min run in ten minutes).
+    for sp in mzml.MzML(str(mzml_path), use_index=False):
         if sp.get("ms level") != 1:
             continue
         sc = sp["scanList"]["scan"][0]

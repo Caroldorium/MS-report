@@ -6,7 +6,7 @@
 	<dict>
 		<key>Resources/MS Report manual.html</key>
 		<data>
-		1t8jLzEtcPoX57viP9a9SPjTAhA=
+		n2qwBYoBRDkODwfRL4X43eEryXc=
 		</data>
 		<key>Resources/MS Report.icns</key>
 		<data>
@@ -14,7 +14,7 @@
 		</data>
 		<key>Resources/Scripts/main.scpt</key>
 		<data>
-		CLfVv85LW+pnSn/zNG3JK6R4w+Q=
+		YU5ckmMeFBDTa+VxSKTbw7LMH7k=
 		</data>
 		<key>Resources/building_blocks.csv</key>
 		<data>
@@ -22,11 +22,11 @@
 		</data>
 		<key>Resources/dashboard.html</key>
 		<data>
-		N45PlBOs3v09h51Cvjp3FRhB5iM=
+		dOQWGA4MZ0fnXVX6RjU71V7Xr6M=
 		</data>
 		<key>Resources/dashboard.py</key>
 		<data>
-		J/RsyFkUFD5fv5VypImH4E04N6A=
+		T1+AHyaHix2yxifpUJAvedqAO/Y=
 		</data>
 		<key>Resources/droplet.icns</key>
 		<data>
@@ -38,11 +38,11 @@
 		</data>
 		<key>Resources/make_ms_report.py</key>
 		<data>
-		AJ127+c3+8DzZ9hqB01k8myzPXo=
+		z8b7+JLlqmbjXfDvOBi2fNCKG9w=
 		</data>
 		<key>Resources/msreport.sh</key>
 		<data>
-		CT+5VODsthrMA1khTwZLF17RGjQ=
+		5ZeZNZ+qR7YWBUOHaEtE41UgLWI=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -51,11 +51,11 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			1t8jLzEtcPoX57viP9a9SPjTAhA=
+			n2qwBYoBRDkODwfRL4X43eEryXc=
 			</data>
 			<key>hash2</key>
 			<data>
-			AkfbKvs80qNLaWaul0ztH24BMvoKHydLSljyZ0wZozE=
+			5eK85oG49v3K/y/wrBqK9DxwpAXmNo6eC6H+ROE+pSQ=
 			</data>
 		</dict>
 		<key>Resources/MS Report.icns</key>
@@ -73,11 +73,11 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			CLfVv85LW+pnSn/zNG3JK6R4w+Q=
+			YU5ckmMeFBDTa+VxSKTbw7LMH7k=
 			</data>
 			<key>hash2</key>
 			<data>
-			yBF+mTW/2UKz7TT/WpuSeg911cjTIAGOGy1tGnngt1c=
+			KviwYWydvZZhMTW7q7UvX5BViWGOkfQUDvidkSH+foQ=
 			</data>
 		</dict>
 		<key>Resources/building_blocks.csv</key>
@@ -95,22 +95,22 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			N45PlBOs3v09h51Cvjp3FRhB5iM=
+			dOQWGA4MZ0fnXVX6RjU71V7Xr6M=
 			</data>
 			<key>hash2</key>
 			<data>
-			hkfnNXuxW8l+brA/jtnHDtqKuRtbyVqLLqevv0U/hHE=
+			sPEF0DdbsfS0t92Fc03RxXLmK292f7FZZrShY59ssa0=
 			</data>
 		</dict>
 		<key>Resources/dashboard.py</key>
 		<dict>
 			<key>hash</key>
 			<data>
-			J/RsyFkUFD5fv5VypImH4E04N6A=
+			T1+AHyaHix2yxifpUJAvedqAO/Y=
 			</data>
 			<key>hash2</key>
 			<data>
-			Va6m7O2a1HAIIDobLkgb3vm3/YT9JsteNtSbEmWGDJM=
+			dtBI6l8d3e4fNTdfrCyUhHzvuWHQD05PaN0rRDBZu90=
 			</data>
 		</dict>
 		<key>Resources/droplet.icns</key>
@@ -139,22 +139,22 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			AJ127+c3+8DzZ9hqB01k8myzPXo=
+			z8b7+JLlqmbjXfDvOBi2fNCKG9w=
 			</data>
 			<key>hash2</key>
 			<data>
-			rHqKl7XClhNxtorCOuPGmbsD9ukcYnmzACy/FugEVis=
+			KMxQL97XT1OmOgoeXcrhuqnXmivySZNDsxZVqhrPevI=
 			</data>
 		</dict>
 		<key>Resources/msreport.sh</key>
 		<dict>
 			<key>hash</key>
 			<data>
-			CT+5VODsthrMA1khTwZLF17RGjQ=
+			5ZeZNZ+qR7YWBUOHaEtE41UgLWI=
 			</data>
 			<key>hash2</key>
 			<data>
-			qr8u97uXQH33yobA1TI84mN4sfx0n6Y44zEj2IwOJl0=
+			aOovhNNRmLGPagbDROj9We01kLbxBb6ejeNSr47g7WY=
 			</data>
 		</dict>
 	</dict>

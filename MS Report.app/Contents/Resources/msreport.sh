@@ -122,9 +122,8 @@ run)
 dashboard)
     sync_blocks
     log="$APP_HOME/dashboard.log"
-    if [ -n "${2:-}" ]; then      # a folder (or a file in it) dropped on the app icon
-        target="$2"; [ -d "$target" ] || target="$(dirname "$target")"
-        nohup "$UV" run --quiet --python 3.12 "$RES/dashboard.py" --folder "$target" >"$log" 2>&1 </dev/null &
+    if [ -n "${2:-}" ]; then      # a folder or file dropped on the app icon or opened from Finder; a run file opens in Quick view
+        nohup "$UV" run --quiet --python 3.12 "$RES/dashboard.py" --open "$2" >"$log" 2>&1 </dev/null &
     else
         nohup "$UV" run --quiet --python 3.12 "$RES/dashboard.py" >"$log" 2>&1 </dev/null &
     fi
