@@ -6,7 +6,7 @@
 	<dict>
 		<key>Resources/MS Report manual.html</key>
 		<data>
-		n2qwBYoBRDkODwfRL4X43eEryXc=
+		wfDinDMyMg1TmChVxLV81bZ0iDY=
 		</data>
 		<key>Resources/MS Report.icns</key>
 		<data>
@@ -22,11 +22,11 @@
 		</data>
 		<key>Resources/dashboard.html</key>
 		<data>
-		dOQWGA4MZ0fnXVX6RjU71V7Xr6M=
+		B6Y+kcmu+MNmlYsAtEpZfAeYpOk=
 		</data>
 		<key>Resources/dashboard.py</key>
 		<data>
-		T1+AHyaHix2yxifpUJAvedqAO/Y=
+		4ptdNO+sFG33EHWG1o9VdrTzVoE=
 		</data>
 		<key>Resources/droplet.icns</key>
 		<data>
@@ -38,11 +38,11 @@
 		</data>
 		<key>Resources/make_ms_report.py</key>
 		<data>
-		z8b7+JLlqmbjXfDvOBi2fNCKG9w=
+		x22aCkZMbRoa1UuwqYqwCrE4NPY=
 		</data>
 		<key>Resources/msreport.sh</key>
 		<data>
-		5ZeZNZ+qR7YWBUOHaEtE41UgLWI=
+		XBpJvmoyGO9XBW2jMAsurDIJfuA=
 		</data>
 	</dict>
 	<key>files2</key>
@@ -51,11 +51,11 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			n2qwBYoBRDkODwfRL4X43eEryXc=
+			wfDinDMyMg1TmChVxLV81bZ0iDY=
 			</data>
 			<key>hash2</key>
 			<data>
-			5eK85oG49v3K/y/wrBqK9DxwpAXmNo6eC6H+ROE+pSQ=
+			7IEofTwmmVfES+Uw3uaEpf/suTIrsVYuLhGrO/anxEA=
 			</data>
 		</dict>
 		<key>Resources/MS Report.icns</key>
@@ -95,22 +95,22 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			dOQWGA4MZ0fnXVX6RjU71V7Xr6M=
+			B6Y+kcmu+MNmlYsAtEpZfAeYpOk=
 			</data>
 			<key>hash2</key>
 			<data>
-			sPEF0DdbsfS0t92Fc03RxXLmK292f7FZZrShY59ssa0=
+			h+a+t4ud/qRB1V7bU9YETUsvKriuG23pOnugRyEeA0E=
 			</data>
 		</dict>
 		<key>Resources/dashboard.py</key>
 		<dict>
 			<key>hash</key>
 			<data>
-			T1+AHyaHix2yxifpUJAvedqAO/Y=
+			4ptdNO+sFG33EHWG1o9VdrTzVoE=
 			</data>
 			<key>hash2</key>
 			<data>
-			dtBI6l8d3e4fNTdfrCyUhHzvuWHQD05PaN0rRDBZu90=
+			XJKl45VRIYWGdaFRV7PwIUtyfCHDfah7zttZ+tKuqNg=
 			</data>
 		</dict>
 		<key>Resources/droplet.icns</key>
@@ -139,22 +139,22 @@
 		<dict>
 			<key>hash</key>
 			<data>
-			z8b7+JLlqmbjXfDvOBi2fNCKG9w=
+			x22aCkZMbRoa1UuwqYqwCrE4NPY=
 			</data>
 			<key>hash2</key>
 			<data>
-			KMxQL97XT1OmOgoeXcrhuqnXmivySZNDsxZVqhrPevI=
+			JJXX/c5XW8bUG1U9RCj06vDu9qufCbpYlkBtnT2ulV4=
 			</data>
 		</dict>
 		<key>Resources/msreport.sh</key>
 		<dict>
 			<key>hash</key>
 			<data>
-			5ZeZNZ+qR7YWBUOHaEtE41UgLWI=
+			XBpJvmoyGO9XBW2jMAsurDIJfuA=
 			</data>
 			<key>hash2</key>
 			<data>
-			aOovhNNRmLGPagbDROj9We01kLbxBb6ejeNSr47g7WY=
+			81cLFb2SXn3Luumhpf5gAKg2gA2+QiJzg4ffX/3pvIQ=
 			</data>
 		</dict>
 	</dict>

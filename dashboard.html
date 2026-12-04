@@ -436,6 +436,7 @@ async function chooseFolder() {
 }
 async function dropFolder(path, view) {    // called by the app: a folder or file dropped on the window or icon, or opened from Finder
   document.body.classList.remove('dropping');
+  if (view && path === S.folder && S.info.raw_files.includes(view)) { QV.file = view; setTab('view'); return; }    // another run of the open folder
   if (S.dirty && !(await confirmLeave())) return;
   openFolder(path, view);
 }
@@ -452,7 +453,7 @@ async function confirmLeave() {
 async function openFolder(path, view) {   // view: a run file to show in Quick view, or '*' for the first run
   const r = await api('open_folder', {folder: path});
   if (!r.ok) { showError(r.error); return; }
-  if (r.folder !== S.folder) { QV.traces = {}; QV.rt = {}; QV.file = null; QV.zoom = null; }
+  if (r.folder !== S.folder) { QV.traces = {}; QV.rt = {}; QV.last = {}; QV.file = null; QV.zoom = null; }
   S.folder = r.folder; S.info = r; S.blocks = null; S.results = null; S.resOpen = null;
   setRows(r.rows, r.extra_columns, r.samples_mtime);
   history.replaceState(null, '', `/?t=${encodeURIComponent(TOKEN)}&folder=${encodeURIComponent(r.folder)}`);
@@ -1157,9 +1158,10 @@ function makePlot(canvas, opt) {
     // labels: marked ions first, then the tallest other peaks in view, none overlapping
     const boxes = [], put = (x, y, text, color, tri) => {
       if (tri) y -= 8;
-      const tw = ctx.measureText(text).width, bx = x - tw / 2 - 2, by = y - 13;
-      if (bx < M.l || bx + tw + 4 > w - M.r || by < 2 || boxes.some(b => bx < b[0] + b[2] && bx + tw + 4 > b[0] && by < b[1] + 12 && by + 12 > b[1])) return;
-      boxes.push([bx, by, tw + 4]); ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(text, x, y - 2);
+      const tw = ctx.measureText(text).width, by = y - 13;
+      const cx = Math.min(Math.max(x, M.l + tw / 2 + 3), w - M.r - tw / 2 - 3), bx = cx - tw / 2 - 2;     // a label at the frame moves inward
+      if (by < 2 || boxes.some(b => bx < b[0] + b[2] && bx + tw + 4 > b[0] && by < b[1] + 12 && by + 12 > b[1])) return;
+      boxes.push([bx, by, tw + 4]); ctx.fillStyle = color; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom'; ctx.fillText(text, cx, y - 2);
       if (tri) { ctx.strokeStyle = color; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 3.5, y); ctx.lineTo(x + 3.5, y); ctx.lineTo(x, y + 6); ctx.closePath(); ctx.stroke(); }
     };
     (o.marks || []).filter(m => m.x >= P.x0 && m.x <= P.x1).sort((a, b) => b.y - a.y).forEach(m => put(X(m.x, w), Y(m.y), m.label, m.color, m.tri));
@@ -1187,6 +1189,7 @@ function makePlot(canvas, opt) {
   P.draw();
   return P;
 }
+const mzLim = r => { const pad = 0.02 * (r[1] - r[0]); return [r[0] - pad, r[1] + pad]; };
 const PLOTS = {traces: {}, rt: {}, spec: null, chrom: null};
 async function mountPlots(r) {
   const box = $('#plots'); if (!box) return;
@@ -1222,7 +1225,7 @@ async function loadSpectrum(id) {
   const top = Math.max(...sp.inten, 0);
   const marks = sp.ions.map(i => ({x: i.mz, y: sp.inten[sp.mz.indexOf(i.mz)] || 0, label: `${i.label} ${i.mz.toFixed(4)}`, color: i.main ? '#d1001f' : '#000', tri: !i.main}));
   const keep = PLOTS.spec && PLOTS.spec.id === id ? [PLOTS.spec.x0, PLOTS.spec.x1] : null;     // keep the zoom while clicking along
-  PLOTS.spec = makePlot($('#pSpec'), {xlim: sp.mz_range, series: [{x: sp.mz, y: sp.inten, color: '#000', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
+  PLOTS.spec = makePlot($('#pSpec'), {xlim: mzLim(sp.mz_range), series: [{x: sp.mz, y: sp.inten, color: '#000', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
     marks, labelTop: 8, title: `Spectrum averaged ${sp.rt_from.toFixed(2)} to ${sp.rt_to.toFixed(2)} min. Expected ions in red, deltas marked with a triangle.`});
   PLOTS.spec.id = id;
   if (keep) { PLOTS.spec.x0 = keep[0]; PLOTS.spec.x1 = keep[1]; PLOTS.spec.draw(); }
@@ -1504,7 +1507,7 @@ async function copyMassTable() {
 
 /* ------------------------------------------------------------------ help */
 /* ------------------------------------------------------------------ quick view */
-const QV = {file: null, traces: {}, rt: {}, zoom: null, chrom: null, spec: null};
+const QV = {file: null, traces: {}, rt: {}, last: {}, zoom: null, chrom: null, spec: null};    // last: the spectrum shown last of each run
 const stem = f => f.replace(/\.(raw|mzml)$/i, '');
 function renderView() {
   const P = $('#page-view'), files = S.info ? S.info.raw_files : [];
@@ -1532,7 +1535,7 @@ async function showRun(file) {
   let T = QV.traces[file];
   if (!T) {
     $('#qInfo').textContent = ''; $('#qSNote').textContent = '';
-    $('#qNote').textContent = 'Reading the run… The first time takes a few seconds; after that it opens at once.';
+    $('#qNote').textContent = 'Reading the run…';
     for (const id of ['qChrom', 'qSpec']) { const c = $('#' + id); c.getContext('2d').clearRect(0, 0, c.width, c.height); }
     T = await api('view_trace', {file});
     if (QV.file !== file || !$('#qChrom')) return;
@@ -1554,19 +1557,34 @@ async function showRun(file) {
     vlines: [{x: QV.rt[file], color: '#000', dash: [4, 3]}],
     onPick: rt => { QV.rt[file] = rt; QV.chrom.opt.vlines[0].x = rt; QV.chrom.draw(); showRunSpectrum(file); }});
   $('#qNote').textContent = '';
-  showRunSpectrum(file);
+  await showRunSpectrum(file);
+  readAhead(file);
+}
+async function readAhead(file) {      // the next two runs and the one before, one at a time, so that going to them does not wait
+  const folder = S.folder, files = S.info.raw_files, i = files.indexOf(file);
+  for (const f of [files[i + 1], files[i + 2], files[i - 1]]) {
+    if (!f || QV.traces[f]) continue;
+    if (QV.file !== file || S.folder !== folder || S.tab !== 'view') return;
+    const T = await api('view_trace', {folder, file: f});
+    if (S.folder !== folder || !T.ok) continue;
+    const sp = await api('view_spectrum', {folder, file: f, rt: T.apex});
+    if (S.folder !== folder) return;
+    QV.traces[f] = QV.traces[f] || T;
+    if (sp.ok && QV.rt[f] == null) { QV.rt[f] = sp.rt; QV.last[f] = sp; }
+  }
 }
 async function showRunSpectrum(file) {
   const rt = QV.rt[file];
-  const sp = await api('view_spectrum', {file, rt});
+  const sp = QV.last[file] && QV.last[file].rt === rt ? QV.last[file] : await api('view_spectrum', {file, rt});
   if (QV.file !== file || QV.rt[file] !== rt || !$('#qSpec')) return;
   if (!sp.ok) { $('#qSNote').textContent = sp.error; return; }
+  QV.last[file] = sp;
   QV.rt[file] = sp.rt; QV.chrom.opt.vlines[0].x = sp.rt; QV.chrom.draw();
   const expected = new Set(sp.ions.map(i => i.mz));
   const marks = sp.ions.map(i => ({x: i.mz, y: i.inten, label: `${i.label} ${i.mz.toFixed(4)}`, color: '#d1001f'}))
     .concat(sp.peaks.filter(k => !expected.has(k.mz)).map(k => ({x: k.mz, y: k.inten, label: `${k.mz.toFixed(4)} (${k.z}+)`, color: '#000'})));
   const keep = QV.spec && QV.zoom ? [QV.spec.x0, QV.spec.x1] : null;     // keep the zoom while clicking along one run
-  QV.spec = makePlot($('#qSpec'), {xlim: sp.mz_range, series: [{x: sp.mz, y: sp.inten, color: '#000', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
+  QV.spec = makePlot($('#qSpec'), {xlim: mzLim(sp.mz_range), series: [{x: sp.mz, y: sp.inten, color: '#000', sticks: true, width: 1}], xlabel: 'm/z', xname: 'm/z', digits: 4,
     marks, labelTop: 6, title: `Spectrum averaged ${sp.rt_from.toFixed(2)} to ${sp.rt_to.toFixed(2)} min. Charge in brackets${sp.ions.length ? '; expected ions in red' : ''}.`});
   if (keep) { QV.spec.x0 = keep[0]; QV.spec.x1 = keep[1]; QV.spec.draw(); }
   QV.zoom = file;

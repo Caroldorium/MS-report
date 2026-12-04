@@ -164,6 +164,7 @@ def api_setup(a):
 
 def api_save(a):
     folder = as_folder(a.get("folder"))
+    SHEETS.pop(str(folder), None)
     sp = folder / "samples.csv"
     known = a.get("samples_mtime")
     now = mtime(sp)
@@ -641,6 +642,7 @@ def api_results(a):
 # interactive plots: chromatogram of a sample, spectrum at any retention time
 # ----------------------------------------------------------------------------
 RUNS = {}        # (path, mtime) -> Run; the last few, so clicking along a chromatogram is quick
+QUIET = lambda *a: None     # noqa: E731  (load_run's progress lines are for the Terminal)
 
 
 def used_row(folder, sid):
@@ -663,8 +665,7 @@ def cached_run(folder, raw_file):
     if key not in RUNS:
         while len(RUNS) >= 3:
             RUNS.pop(next(iter(RUNS)))
-        with contextlib.redirect_stdout(io.StringIO()):
-            RUNS[key] = E.load_run(folder / raw_file, cache)
+        RUNS[key] = E.load_run(folder / raw_file, cache, say=QUIET)
     return RUNS[key]
 
 
@@ -749,7 +750,13 @@ def api_spectrum(a):
 # ----------------------------------------------------------------------------
 # quick view: one run straight from its file, no sample sheet and no report needed
 # ----------------------------------------------------------------------------
-VIEW_LOCK = threading.Lock()
+VIEW = {}                       # (folder, file) -> what is held of a run; the last VIEW_KEEP that were asked for
+VIEW_KEEP = 6                   # about 60 MB each
+VIEW_LOCKS = {}                 # (folder, file) -> lock: a run is read once, other runs are not held up
+VIEW_GUARD = threading.Lock()   # for the two above
+SHEETS = {}                     # folder -> (when read, rows of samples.csv)
+APP_CACHE = E.MASTER_DIR / "quick_view_cache"
+APP_CACHE_MAX = 3e9             # bytes; the oldest readings go first
 
 
 def view_cache(folder):
@@ -759,40 +766,95 @@ def view_cache(folder):
     if cache.is_dir() or os.access(folder, os.W_OK):
         return cache
     import hashlib
-    return E.MASTER_DIR / "quick_view_cache" / hashlib.sha1(str(folder).encode()).hexdigest()[:12]
+    return APP_CACHE / hashlib.sha1(str(folder).encode()).hexdigest()[:12]
 
 
-def view_run(folder, name):
-    """The run of one .raw/.mzML file of the folder, converted now if it never was."""
-    if name not in folder_files(folder)["raw_files"]:
+def trim_app_cache():
+    """Keep the readings in the app's folder under APP_CACHE_MAX. Data folders are never touched."""
+    try:
+        files = sorted((f for f in APP_CACHE.glob("*/*.npz")), key=lambda f: f.stat().st_mtime)
+        total = sum(f.stat().st_size for f in files)
+        for f in files[:-VIEW_KEEP]:
+            if total <= APP_CACHE_MAX:
+                break
+            total -= f.stat().st_size
+            f.unlink()
+    except OSError:
+        pass
+
+
+def view_run(folder, name, known=False):
+    """What the quick view holds of one .raw/.mzML file of the folder: dict(run, stamp, ...). The file
+    is converted now if it never was. known: take what is in memory without asking the disk whether
+    the file changed (a click along a chromatogram that is already shown; the folder may be a slow share)."""
+    key = (str(folder), name)
+    with VIEW_GUARD:
+        held = VIEW.get(key)
+        lock = VIEW_LOCKS.setdefault(key, threading.Lock())
+    if held and known:
+        return held
+    src = folder / name
+    if Path(name).name != name or src.suffix.lower() not in (".raw", ".mzml"):
         raise E.UserError(f"{name} is not a .raw or .mzML file of this folder")
-    cache = view_cache(folder)
-    npz = cache / (Path(name).stem + ".npz")
-    with VIEW_LOCK:        # one conversion at a time; a second request for the same run waits for the first
-        key = (str(npz), mtime(npz))
-        if key in RUNS and key[1] is not None and key[1] >= (folder / name).stat().st_mtime:
-            return RUNS[key]
-        with contextlib.redirect_stdout(io.StringIO()):
-            run = E.load_run(folder / name, cache)
-        while len(RUNS) >= 3:
-            RUNS.pop(next(iter(RUNS)))
-        RUNS[(str(npz), mtime(npz))] = run
-        return run
+    try:
+        stamp = src.stat().st_mtime
+    except OSError:
+        raise E.UserError(f"{name} is not in this folder any more")
+    with lock:              # a second request for the same run waits here for the first
+        with VIEW_GUARD:
+            held = VIEW.get(key)
+            if held and held["stamp"] == stamp:
+                VIEW[key] = VIEW.pop(key)           # asked for last: dropped last
+                return held
+        cache = view_cache(folder)
+        run = E.load_run(src, cache, save_later=True, say=QUIET)
+        held = dict(run=run, stamp=stamp)
+        with VIEW_GUARD:
+            VIEW.pop(key, None)
+            VIEW[key] = held
+            while len(VIEW) > VIEW_KEEP:
+                VIEW.pop(next(iter(VIEW)))
+        if cache.parent == APP_CACHE:
+            try:
+                os.utime(cache / (Path(name).stem + ".npz"))      # used now: trimmed last
+            except OSError:
+                pass                                              # still being written
+            trim_app_cache()
+        return held
+
+
+def warm_view(folder, name):
+    """Start reading a run before the page asks for it (the window is still opening)."""
+    def work():
+        try:
+            pick = name
+            if pick == "*":         # an Xcalibur sequence: the run the page will show first
+                info = folder_files(folder)
+                pick = next((f for f in info["raw_files"] if f not in info["blank_guess"]), None) or info["raw_files"][0]
+            view_run(folder.resolve(), pick)        # the folder as the page will name it
+        except Exception:
+            pass                    # the page asks again and shows what is wrong
+    if name:
+        threading.Thread(target=work, daemon=True).start()
 
 
 def sheet_row(folder, name):
     """The row of samples.csv that uses this file, if there is one."""
-    try:
-        return next((r for r in read_rows(folder)[1] if r.get("raw_file") == name), None)
-    except Exception:
-        return None
+    got = SHEETS.get(str(folder))
+    if not got or time.monotonic() - got[0] > 15:
+        try:
+            rows = read_rows(folder)[1]
+        except Exception:
+            rows = []
+        got = SHEETS[str(folder)] = (time.monotonic(), rows)
+    return next((r for r in got[1] if r.get("raw_file") == name), None)
 
 
 def api_view_trace(a):
     import numpy as np
     folder = as_folder(a.get("folder"))
     name = str(a.get("file", ""))
-    run = view_run(folder, name)
+    run = view_run(folder, name)["run"]
     t = E.smooth(run.tic)
     a, b = E.spray_window(run)                  # first spectrum: the biggest peak while the spray is on,
     inside = (run.rt >= run.rt[a] + 0.3) & (run.rt <= run.rt[b] - 0.2)      # not the injection front or the end
@@ -808,7 +870,8 @@ def api_view_spectrum(a):
     import numpy as np
     folder = as_folder(a.get("folder"))
     name = str(a.get("file", ""))
-    run = view_run(folder, name)
+    held = view_run(folder, name, known=True)
+    run = held["run"]
     k = int(np.argmin(np.abs(run.rt - float(a.get("rt", 0)))))
     lo, hi = max(0, k - 3), min(len(run.rt) - 1, k + 3)
     smz, sint = E.averaged_spectrum(run, lo, hi, 5.0)
@@ -821,18 +884,22 @@ def api_view_spectrum(a):
             seen.add(round(c[2], 3))
             peaks.append(dict(mz=round(c[2], 4), z=int(c[1]), mass=round(c[0], 4), inten=float(f"{c[3]:.4g}")))
     ions, row = [], sheet_row(folder, name) or {}
-    if row.get("sequence") and row.get("role", "") != "blank":
-        try:
-            pep = E.parse_sequence(row["sequence"], row.get("topology", ""), blocks_for(folder)[1],
-                                   row.get("bridges", ""), row.get("tfa", ""))
-            main = E.make_species(pep, "none", blocks_for(folder)[1], (run.scan_lo, run.scan_hi), 6)[0]
-            for ion in main.ions:
-                j = E.match_in_spectrum(smz, sint, ion, 5.0) if len(smz) else None
-                if j is not None:
-                    ions.append(dict(mz=round(float(smz[j]), 4), calc=round(ion.mz, 4), label=ion.label,
-                                     inten=float(f"{sint[j]:.4g}")))
-        except E.UserError:
-            pass
+    wanted = [row.get(c, "") for c in ("sequence", "topology", "bridges", "tfa", "role")]
+    if held.get("wanted") != wanted:        # the expected ions of this sample, worked out once
+        held["wanted"], held["expected"] = wanted, []
+        if row.get("sequence") and row.get("role", "") != "blank":
+            try:
+                blocks = blocks_for(folder)[1]
+                pep = E.parse_sequence(row["sequence"], row.get("topology", ""), blocks,
+                                       row.get("bridges", ""), row.get("tfa", ""))
+                held["expected"] = E.make_species(pep, "none", blocks, (run.scan_lo, run.scan_hi), 6)[0].ions
+            except E.UserError:
+                pass
+    for ion in held["expected"]:
+        j = E.match_in_spectrum(smz, sint, ion, 5.0) if len(smz) else None
+        if j is not None:
+            ions.append(dict(mz=round(float(smz[j]), 4), calc=round(ion.mz, 4), label=ion.label,
+                             inten=float(f"{sint[j]:.4g}")))
     if len(smz) > 5000:
         keep = np.sort(np.argsort(sint)[-5000:])
         smz, sint = smz[keep], sint[keep]
@@ -1018,7 +1085,8 @@ def show_folder(path):
     """Open a dropped or double-clicked folder or file in the window."""
     folder, view = split_target(path)
     if WINDOW is not None and folder.is_dir():
-        WINDOW.evaluate_js(f"dropFolder({json.dumps(str(folder))}, {json.dumps(view)})")
+        warm_view(folder, view)
+        WINDOW.evaluate_js(f"dropFolder({json.dumps(str(folder.resolve()))}, {json.dumps(view)})")
 
 
 def bind_drop():
@@ -1186,6 +1254,7 @@ def main():
     if target:
         from urllib.parse import quote
         folder, view = split_target(target)
+        warm_view(folder, view)
         url += "&folder=" + quote(str(folder.resolve())) + ("&view=" + quote(view) if view else "")
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=check_update, daemon=True).start()

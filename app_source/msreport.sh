@@ -120,6 +120,18 @@ run)
     echo "PPTX=$latest"
     ;;
 dashboard)
+    lock="$APP_HOME/.dashboard-running.json"
+    if [ -f "$lock" ]; then      # the window is open: hand it the folder or file at once, without starting Python again
+        pid=$(sed -n 's/.*"pid": *\([0-9]*\).*/\1/p' "$lock")
+        port=$(sed -n 's/.*"port": *\([0-9]*\).*/\1/p' "$lock")
+        token=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' "$lock")
+        if [ -n "$pid" ] && [ -n "$port" ] && kill -0 "$pid" 2>/dev/null; then
+            body="{}"
+            if [ -n "${2:-}" ]; then body="{\"open\": \"$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')\"}"; fi
+            if curl -fsS --max-time 3 -H "X-Token: $token" -H "Content-Type: application/json" -d "$body" \
+                    "http://127.0.0.1:$port/api/focus" >/dev/null 2>&1; then exit 0; fi
+        fi
+    fi
     sync_blocks
     log="$APP_HOME/dashboard.log"
     if [ -n "${2:-}" ]; then      # a folder or file dropped on the app icon or opened from Finder; a run file opens in Quick view

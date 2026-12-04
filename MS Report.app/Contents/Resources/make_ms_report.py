@@ -188,7 +188,7 @@ import os
 import sys
 from pathlib import Path
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 REPO = "Caroldorium/MS-report"       # where new versions and the issue tracker live
 
 
@@ -235,8 +235,10 @@ if len(sys.argv) > 1 and sys.argv[1] in ("help", "-h", "--help"):
 try:
     import numpy as np
     import openpyxl
-    from pyteomics import mzml  # noqa: F401
-    import psims  # noqa: F401  (pyteomics needs it for mzML)
+    import importlib.util
+    for _name in ("pyteomics", "psims"):      # read mzML files; loaded when one is read, they take 0.4 s
+        if importlib.util.find_spec(_name) is None:
+            raise ImportError(f"No module named {_name}", name=_name)
     from rdkit import Chem, RDLogger
     from pptx import Presentation  # noqa: F401
 except ImportError as exc:
@@ -1342,33 +1344,14 @@ class Run:
         return self.mz[a:b], self.inten[a:b]
 
 
-def load_run(path, cache_dir):
-    path = Path(path)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    npz = cache_dir / (path.stem + ".npz")
-    if npz.exists() and npz.stat().st_mtime >= path.stat().st_mtime:
-        d = np.load(npz)
-        if "filt" in d.files:
-            return Run(d["rt"], d["tic"], d["offsets"], d["mz"], d["inten"], float(d["lo"]), float(d["hi"]),
-                       str(d["filt"]))
-    if path.suffix.lower() == ".raw":
-        conv = find_converter()
-        if conv is None:
-            raise UserError("ThermoRawFileParser not found (expected ~/software/ThermoRawFileParser/"
-                            "ThermoRawFileParser, or set THERMORAWFILEPARSER=/path/to/it)")
-        mzml_path = cache_dir / (path.stem + ".mzML")
-        print(f"    converting {path.name} ...")
-        r = subprocess.run([str(conv), "-i", str(path.resolve()), "-b", str(mzml_path), "-f", "1", "-l", "4"],
-                           capture_output=True, text=True)
-        if r.returncode != 0 or not mzml_path.exists():
-            raise UserError(f"conversion of {path.name} failed:\n{r.stdout}\n{r.stderr}")
-    else:
-        mzml_path = path
-    print(f"    reading {mzml_path.name} ...")
+def read_mzml(path):
+    """MS1 spectra of an mzML file, any writer (pyteomics): scan times, TIC, sorted m/z and intensity
+    arrays, scan-window limits, the first filter string."""
     rts, tics, mzs, ints, lo, hi, filt = [], [], [], [], [], [], ""
     # use_index=False: read front to back. With the byte index, each spectrum costs more than the
     # one before it (500 spectra in 5 s, 2,000 in 90 s, a 14 min run in ten minutes).
-    for sp in mzml.MzML(str(mzml_path), use_index=False):
+    from pyteomics import mzml
+    for sp in mzml.MzML(str(path), use_index=False):
         if sp.get("ms level") != 1:
             continue
         sc = sp["scanList"]["scan"][0]
@@ -1385,15 +1368,150 @@ def load_run(path, cache_dir):
             hi.append(float(w["scan window upper limit"]))
         except (KeyError, IndexError):
             pass
+    return rts, tics, mzs, ints, lo, hi, filt
+
+
+def _cv(name):
+    name = re.escape(name).encode()
+    return re.compile(rb'name="' + name + rb'"[^>]*?value="([^"]*)"|value="([^"]*)"[^>]*?name="' + name + rb'"')
+
+
+_SPECTRUM = re.compile(rb"<spectrum .*?</spectrum>", re.S)
+_ARRAY = re.compile(rb"<binaryDataArray .*?</binaryDataArray>", re.S)
+_BINARY = re.compile(rb"<binary>([^<]*)</binary>")
+_CV = {k: _cv(k) for k in ("ms level", "total ion current", "scan start time", "filter string",
+                           "scan window lower limit", "scan window upper limit")}
+
+
+def read_mzml_fast(stream):
+    """The same as read_mzml for the mzML that ThermoRawFileParser writes, about four times faster:
+    the few fields that are used are taken with regular expressions and the arrays decoded directly.
+    stream: an open binary file or the converter's output, read as it comes. Raises ValueError on
+    anything it does not know, so that the caller can fall back on read_mzml."""
+    import base64
+    import html
+    import zlib
+
+    def val(key, chunk):
+        m = _CV[key].search(chunk)
+        return None if m is None else (m.group(1) if m.group(1) is not None else m.group(2))
+
+    def spectra():
+        rest = b""
+        while True:
+            block = stream.read(1 << 22)
+            if not block:
+                return
+            rest += block
+            end = 0
+            for found in _SPECTRUM.finditer(rest):
+                yield found.group()
+                end = found.end()
+            rest = rest[end:]
+
+    rts, tics, mzs, ints, lo, hi, filt = [], [], [], [], [], [], ""
+    for sp in spectra():
+        cut = sp.find(b"<binaryDataArrayList")
+        if cut < 0:
+            raise ValueError("spectrum without arrays")
+        head = sp[:cut]
+        if val("ms level", head) != b"1":
+            continue
+        arrays = {}
+        for part in _ARRAY.finditer(sp, cut):
+            block = part.group()
+            kind = "mz" if b'name="m/z array"' in block else "int" if b'name="intensity array"' in block else None
+            if kind is None:
+                continue
+            dtype = "<f8" if b'name="64-bit float"' in block else "<f4" if b'name="32-bit float"' in block else None
+            packed, plain = b'name="zlib compression"' in block, b'name="no compression"' in block
+            if dtype is None or packed == plain:
+                raise ValueError("array encoding not known")
+            text = _BINARY.search(block)
+            raw = base64.b64decode(text.group(1)) if text else b""
+            if packed and raw:
+                raw = zlib.decompress(raw)
+            arrays[kind] = np.frombuffer(raw, dtype=dtype).astype(float)
+        start = val("scan start time", head)
+        if start is None or set(arrays) != {"mz", "int"} or len(arrays["mz"]) != len(arrays["int"]):
+            raise ValueError("spectrum not as expected")
+        rts.append(float(start))
+        if not filt:
+            text = val("filter string", head)
+            filt = html.unescape(text.decode()) if text else ""
+        o = np.argsort(arrays["mz"])
+        mzs.append(arrays["mz"][o])
+        ints.append(arrays["int"][o])
+        total = val("total ion current", head)
+        tics.append(float(total) if total is not None else float(arrays["int"].sum()))
+        a, b = val("scan window lower limit", head), val("scan window upper limit", head)
+        if a is not None and b is not None:
+            lo.append(float(a))
+            hi.append(float(b))
+    return rts, tics, mzs, ints, lo, hi, filt
+
+
+def convert_raw(path, cache_dir):
+    """The MS1 spectra of a Thermo .raw file. ThermoRawFileParser writes mzML to its output and the
+    fast reader takes it as it comes, so the two work at the same time and nothing goes to disk.
+    If that fails in any way: the mzML as a file and the general reader, as before."""
+    conv = find_converter()
+    if conv is None:
+        raise UserError("ThermoRawFileParser not found (expected ~/software/ThermoRawFileParser/"
+                        "ThermoRawFileParser, or set THERMORAWFILEPARSER=/path/to/it)")
+    # -z: arrays not compressed (read once, never kept: twice as fast on both sides)
+    cmd = [str(conv), "-i", str(path.resolve()), "-f", "1", "-z", "-l", "4"]
+    proc = subprocess.Popen(cmd + ["-s"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        parts = read_mzml_fast(proc.stdout)
+        proc.stdout.close()
+        if proc.wait() == 0 and parts[0]:
+            return parts
+    except Exception:
+        pass
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    mzml_path = cache_dir / (path.stem + ".mzML")
+    r = subprocess.run(cmd + ["-b", str(mzml_path)], capture_output=True, text=True)
+    if r.returncode != 0 or not mzml_path.exists():
+        raise UserError(f"conversion of {path.name} failed:\n{r.stdout}\n{r.stderr}")
+    try:
+        return read_mzml(mzml_path)
+    finally:
+        mzml_path.unlink(missing_ok=True)
+
+
+def load_run(path, cache_dir, save_later=False, say=print):
+    """The MS1 data of a .raw or .mzML file; read once, then kept in cache_dir as <name>.npz.
+    save_later: write that file on a background thread (the compression takes as long as the reading)."""
+    path = Path(path)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    npz = cache_dir / (path.stem + ".npz")
+    if npz.exists() and npz.stat().st_mtime >= path.stat().st_mtime:
+        d = np.load(npz)
+        if "filt" in d.files:
+            return Run(d["rt"], d["tic"], d["offsets"], d["mz"], d["inten"], float(d["lo"]), float(d["hi"]),
+                       str(d["filt"]))
+    say(f"    reading {path.name} ...")
+    rts, tics, mzs, ints, lo, hi, filt = convert_raw(path, cache_dir) if path.suffix.lower() == ".raw" else read_mzml(path)
     if not rts:
         raise UserError(f"{path.name} has no MS1 spectra")
     offsets = np.concatenate([[0], np.cumsum([len(m) for m in mzs])])
     run = Run(np.array(rts), np.array(tics), offsets, np.concatenate(mzs), np.concatenate(ints),
               min(lo) if lo else 0.0, max(hi) if hi else 1e9, filt)
-    np.savez_compressed(npz, rt=run.rt, tic=run.tic, offsets=run.offsets, mz=run.mz, inten=run.inten,
-                        lo=run.scan_lo, hi=run.scan_hi, filt=filt)
-    if path.suffix.lower() == ".raw":
-        mzml_path.unlink(missing_ok=True)
+
+    def save():
+        part = cache_dir / (path.stem + ".part.npz")      # complete before it gets its name
+        np.savez_compressed(part, rt=run.rt, tic=run.tic, offsets=run.offsets, mz=run.mz, inten=run.inten,
+                            lo=run.scan_lo, hi=run.scan_hi, filt=filt)
+        os.replace(part, npz)
+    if save_later:
+        import threading
+        threading.Thread(target=save).start()
+    else:
+        save()
     return run
 
 
